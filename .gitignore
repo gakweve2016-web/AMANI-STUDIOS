@@ -1,10 +1,36 @@
+# Dependencies & build output
 node_modules/
 build/
 dist/
 coverage/
-.DS_Store
-*.log
-.env*
-!.env.example
-uploads/
+.vite/
+.cache/
 
+# Environment variables & secrets (keep .env.example template only)
+.env
+.env.*
+*.env
+!.env.example
+
+# Private keys, certificates & service account credentials
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*service-account*.json
+*firebase-adminsdk*.json
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+
+# Local runtime uploads & media cache
+uploads/
+.blob-cache/
+
+# AI Studio internal workspace & OS/editor scratch files
+.aistudio/
+.DS_Store
+Thumbs.db
+*.log
+*.local
