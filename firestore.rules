@@ -23,7 +23,7 @@ service cloud.firestore {
     }
 
     function isOwner() {
-      return isVerified() && request.auth.token.email in ['gakweve2016@gmail.com', 'ublaise775@gmail.com'];
+      return isVerified() && request.auth.token.email == 'gakweve2016@gmail.com';
     }
 
     function isAdminOrOwner() {
@@ -574,8 +574,8 @@ service cloud.firestore {
     match /admin_emails/{emailId} {
       allow get: if isValidEmailId(emailId) && isVerified() && (request.auth.token.email == emailId || isAdminOrOwner());
       allow list: if isAdminOrOwner();
-      allow create, update: if isValidEmailId(emailId) && isAdminOrOwner() && isValidAdminUser(incoming()) && incoming().email == emailId;
-      allow delete: if isValidEmailId(emailId) && isAdminOrOwner() && !(emailId in ['gakweve2016@gmail.com', 'ublaise775@gmail.com']) && emailId != request.auth.token.email;
+      allow create, update: if isValidEmailId(emailId) && isOwner() && isValidAdminUser(incoming()) && incoming().email == emailId && (incoming().role in ['admin', 'editor'] || emailId == 'gakweve2016@gmail.com');
+      allow delete: if isValidEmailId(emailId) && isOwner() && emailId != 'gakweve2016@gmail.com' && emailId != request.auth.token.email;
     }
 
     match /products/{productId} {

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { NextFunction, Request, Response } from 'express';
-import { DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from '../src/lib/seedData.ts';
+import { DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS, isBootstrapOwnerEmail } from '../src/lib/seedData.ts';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   BOOKING_SERVICES,
@@ -28,13 +28,6 @@ import {
   normalizeYouTubeWatchUrl,
 } from '../src/lib/youtube.ts';
 import {
-  buildR2ObjectKey,
-  buildR2PublicUrl,
-  getR2Status,
-  isSafeR2Key,
-  validateMediaBufferMagicBytes,
-} from '../src/server/r2.ts';
-import {
   SUPPORTED_LANGUAGES,
   buildGoogTransCookieValue,
   getLanguageOption,
@@ -47,6 +40,7 @@ import {
   deleteHostingerUploadedImage,
   getHostingerMediaConfig,
   getHostingerStorageStatus,
+  isAllowedHostingerImageMime,
   resolveConfinedUploadPath,
   saveHostingerUploadedImage,
   validateHostingerImageMagicBytes,
@@ -217,9 +211,22 @@ test('firestore.rules & storage.rules enforce 3-tier RBAC, PII isolation, and SV
   );
 
   // Storage rules use exact named database path, exclude SVG, and support thumbnails
-  assert.ok(storageRules.includes('/databases/ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54/documents/admin_emails/'));
+  assert.ok(storageRules.includes('/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/'));
   assert.equal(storageRules.includes('svg'), false);
   assert.ok(storageRules.includes('/amani-studio/media/{category}/thumbnails/{fileName}'));
+
+  // admin_emails create, update, and delete must be restricted strictly to isOwner()
+  assert.match(
+    firestoreRules,
+    /match \/admin_emails\/\{emailId\}[\s\S]*allow create, update: if isValidEmailId\(emailId\) && isOwner\(\)[\s\S]*allow delete: if isValidEmailId\(emailId\) && isOwner\(\)/
+  );
+
+  // Sole bootstrap owner is gakweve2016@gmail.com (secondary bootstrap owner removed)
+  assert.ok(firestoreRules.includes('gakweve2016@gmail.com'));
+  assert.equal(firestoreRules.includes('ublaise775@gmail.com'), false);
+  assert.equal(storageRules.includes('ublaise775@gmail.com'), false);
+  assert.equal(isBootstrapOwnerEmail('gakweve2016@gmail.com'), true);
+  assert.equal(isBootstrapOwnerEmail('ublaise775@gmail.com'), false);
 
   // Service YouTube episode links guard
   assert.ok(firestoreRules.includes('function isValidServiceVideo(video)'));
@@ -227,13 +234,12 @@ test('firestore.rules & storage.rules enforce 3-tier RBAC, PII isolation, and SV
 
   // Storage providers, admin_emails validation helper, and YouTube/Gallery published controls
   assert.ok(firestoreRules.includes("'hostinger-storage'"));
-  assert.ok(firestoreRules.includes("'cloudflare-r2'"));
   assert.ok(firestoreRules.includes('function isValidEmailId(emailId)'));
   assert.ok(firestoreRules.includes("'published'"));
 });
 
 test('sitemap utility generates valid XML with dynamic routes, excludes unpublished & admin paths, and escapes XML', () => {
-  assert.equal(normalizeOriginUrl('https://amanistudio.rw/'), 'https://amanistudio.rw');
+  assert.equal(normalizeOriginUrl('https://amanistudios.live/'), 'https://amanistudios.live');
   assert.equal(normalizeOriginUrl('javascript:alert(1)'), 'http://localhost:3000');
   assert.equal(escapeXml('A&B <test> "1" \'2\''), 'A&amp;B &lt;test&gt; &quot;1&quot; &apos;2&apos;');
 
@@ -261,7 +267,7 @@ test('sitemap utility generates valid XML with dynamic routes, excludes unpublis
   ];
 
   const entries = collectSitemapEntries({
-    origin: 'https://amanistudio.rw/',
+    origin: 'https://amanistudios.live/',
     services,
     settings: {
       ...DEFAULT_SITE_SETTINGS,
@@ -274,16 +280,16 @@ test('sitemap utility generates valid XML with dynamic routes, excludes unpublis
   });
 
   const locs = entries.map((e) => e.loc);
-  assert.ok(locs.includes('https://amanistudio.rw/'));
-  assert.ok(locs.includes('https://amanistudio.rw/privacy'));
-  assert.ok(locs.includes('https://amanistudio.rw/terms'));
-  assert.ok(locs.includes(`https://amanistudio.rw/services/${encodeURIComponent(DEFAULT_SERVICES[0].slug)}`));
-  assert.equal(locs.includes('https://amanistudio.rw/services/draft-hidden-service'), false);
-  assert.equal(locs.includes('https://amanistudio.rw/admin'), false);
+  assert.ok(locs.includes('https://amanistudios.live/'));
+  assert.ok(locs.includes('https://amanistudios.live/privacy'));
+  assert.ok(locs.includes('https://amanistudios.live/terms'));
+  assert.ok(locs.includes(`https://amanistudios.live/services/${encodeURIComponent(DEFAULT_SERVICES[0].slug)}`));
+  assert.equal(locs.includes('https://amanistudios.live/services/draft-hidden-service'), false);
+  assert.equal(locs.includes('https://amanistudios.live/admin'), false);
   assert.equal(new Set(locs).size, locs.length);
 
   const xml = generateSitemapXml({
-    origin: 'https://amanistudio.rw',
+    origin: 'https://amanistudios.live',
     services,
     settings: DEFAULT_SITE_SETTINGS,
     now: new Date('2026-11-25T00:00:00Z'),
@@ -294,10 +300,10 @@ test('sitemap utility generates valid XML with dynamic routes, excludes unpublis
   assert.ok(xml.includes('<image:title>Photo &amp; &quot;Cinema&quot; &lt;Live&gt;</image:title>'));
   assert.ok(xml.includes('<image:loc>https://cdn.example.com/pic.jpg?a=1&amp;b=2</image:loc>'));
 
-  const robots = buildRobotsTxt('https://amanistudio.rw/');
+  const robots = buildRobotsTxt('https://amanistudios.live/');
   assert.ok(robots.includes('Disallow: /admin'));
   assert.ok(robots.includes('Disallow: /api/'));
-  assert.ok(robots.includes('Sitemap: https://amanistudio.rw/sitemap.xml'));
+  assert.ok(robots.includes('Sitemap: https://amanistudios.live/sitemap.xml'));
 });
 
 test('youtube helpers validate official YouTube URLs, reject unsafe hosts, and build privacy-enhanced embeds', () => {
@@ -328,68 +334,6 @@ test('youtube helpers validate official YouTube URLs, reject unsafe hosts, and b
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=short'), null);
   assert.equal(isYouTubeUrl('/uploads/gallery/reel.mp4'), false);
   assert.equal(getYouTubeEmbedUrl('https://evil.com/watch?v=dQw4w9WgXcQ'), null);
-});
-
-test('Cloudflare R2 key builders, public URLs, env status, and magic-byte validators enforce safety', () => {
-  const key = buildR2ObjectKey('Weddings & Events', '../hero shot!!.webp', {
-    uniquePrefix: '1700000_abcd',
-  });
-  assert.equal(key, 'amani-studio/media/weddings-events/1700000_abcd_hero_shot_.webp');
-  assert.equal(isSafeR2Key(key), true);
-
-  const thumbKey = buildR2ObjectKey('Branding', 'logo.png', {
-    isThumbnail: true,
-    uniquePrefix: '1700000_thumb',
-  });
-  assert.equal(thumbKey, 'amani-studio/media/branding/thumbnails/1700000_thumb_logo.png');
-  assert.equal(isSafeR2Key(thumbKey), true);
-
-  assert.equal(isSafeR2Key('../etc/passwd'), false);
-  assert.equal(isSafeR2Key('amani-studio/../secret.jpg'), false);
-  assert.equal(isSafeR2Key('/amani-studio/media/test.jpg'), false);
-  assert.equal(isSafeR2Key('other-bucket/test.jpg'), false);
-
-  assert.equal(
-    buildR2PublicUrl(key, 'https://media.amanistudio.rw/'),
-    'https://media.amanistudio.rw/amani-studio/media/weddings-events/1700000_abcd_hero_shot_.webp'
-  );
-
-  // Magic-byte validation rejects spoofed payloads and SVG
-  const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
-  const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
-  const validWebp = Buffer.concat([
-    Buffer.from('RIFF', 'ascii'),
-    Buffer.from([0x00, 0x00, 0x00, 0x00]),
-    Buffer.from('WEBP', 'ascii'),
-  ]);
-  const spoofedHtml = Buffer.from('<html><script>alert(1)</script></html>', 'utf8');
-
-  assert.equal(validateMediaBufferMagicBytes(validPng, 'image/png'), true);
-  assert.equal(validateMediaBufferMagicBytes(validJpeg, 'image/jpeg'), true);
-  assert.equal(validateMediaBufferMagicBytes(validWebp, 'image/webp'), true);
-  assert.equal(validateMediaBufferMagicBytes(spoofedHtml, 'image/jpeg'), false);
-  assert.equal(validateMediaBufferMagicBytes(spoofedHtml, 'image/svg+xml'), false);
-
-  // Environment status safely reports unconfigured when R2 vars are absent
-  const prevEnv = {
-    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
-    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
-    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
-    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
-    R2_PUBLIC_BASE_URL: process.env.R2_PUBLIC_BASE_URL,
-  };
-  try {
-    delete process.env.R2_ACCOUNT_ID;
-    const missingStatus = getR2Status();
-    assert.equal(missingStatus.configured, false);
-    assert.equal(missingStatus.provider, 'none');
-    assert.ok(missingStatus.reason?.includes('R2_ACCOUNT_ID'));
-  } finally {
-    Object.entries(prevEnv).forEach(([k, v]) => {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    });
-  }
 });
 
 test('Google Translate utilities validate languages and safely parse googtrans cookies', () => {
@@ -430,12 +374,12 @@ test('Professional AI Content Creation is configured across services catalog, bo
   );
 
   const entries = collectSitemapEntries({
-    origin: 'https://amanistudio.rw',
+    origin: 'https://amanistudios.live',
     services: DEFAULT_SERVICES,
     settings: DEFAULT_SITE_SETTINGS,
   });
   assert.ok(
-    entries.some((e) => e.loc === 'https://amanistudio.rw/services/ai-content-creation')
+    entries.some((e) => e.loc === 'https://amanistudios.live/services/ai-content-creation')
   );
 });
 
@@ -502,7 +446,14 @@ test('Hostinger media storage enforces path confinement, magic bytes, video reje
     });
     assert.equal(rel, 'media/events-galas/1700000_ab12_my_photo_.webp');
 
-    // Magic-byte validation rejects SVG/HTML spoofing and allows JPEG/PNG/WebP
+    // MIME allowlist & magic-byte validation rejects SVG/HTML/video spoofing and allows JPEG/PNG/WebP
+    assert.equal(isAllowedHostingerImageMime('image/jpeg'), true);
+    assert.equal(isAllowedHostingerImageMime('image/png'), true);
+    assert.equal(isAllowedHostingerImageMime('image/webp'), true);
+    assert.equal(isAllowedHostingerImageMime('image/svg+xml'), false);
+    assert.equal(isAllowedHostingerImageMime('video/mp4'), false);
+
+    const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
     const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
     const validWebp = Buffer.concat([
       Buffer.from('RIFF', 'ascii'),
@@ -510,10 +461,13 @@ test('Hostinger media storage enforces path confinement, magic bytes, video reje
       Buffer.from('WEBP', 'ascii'),
     ]);
     const spoofedSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+    const spoofedHtml = Buffer.from('<html><script>alert(1)</script></html>', 'utf8');
 
+    assert.equal(validateHostingerImageMagicBytes(validJpeg, 'image/jpeg'), true);
     assert.equal(validateHostingerImageMagicBytes(validPng, 'image/png'), true);
     assert.equal(validateHostingerImageMagicBytes(validWebp, 'image/webp'), true);
     assert.equal(validateHostingerImageMagicBytes(spoofedSvg, 'image/png'), false);
+    assert.equal(validateHostingerImageMagicBytes(spoofedHtml, 'image/jpeg'), false);
     assert.equal(validateHostingerImageMagicBytes(spoofedSvg, 'image/svg+xml'), false);
 
     // Save & delete photo round-trip

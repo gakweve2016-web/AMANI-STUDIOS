@@ -14,8 +14,6 @@
     "sitemap:generate": "tsx scripts/generate-sitemap.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1177.0",
-    "@aws-sdk/s3-request-presigner": "^3.1177.0",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@react-three/drei": "^10.7.9",
@@ -44,7 +42,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

@@ -29,25 +29,25 @@ Uploaded photographs and generated thumbnails must **never** live inside deploym
 ### Setup Steps on Hostinger
 1. Create a persistent directory **outside** `public_html`, `hbuilds`, `.builds`, and the app directory, for example:
    ```bash
-   mkdir -p /home/<hostinger-user>/amani-media/media
-   chmod 755 /home/<hostinger-user>/amani-media
+   mkdir -p /home/u510884073/amani-media/media
+   chmod 755 /home/u510884073/amani-media
    ```
-   *(On a VPS, `/var/lib/amani-studio/uploads` owned by the Node.js service user is ideal.)*
-2. Set `MEDIA_STORAGE_DIR=/home/<hostinger-user>/amani-media` (or `/var/lib/amani-studio/uploads`) in your Hostinger Environment Variables.
+   *(Configured production directory: `/home/u510884073/amani-media`.)*
+2. Set `MEDIA_STORAGE_DIR=/home/u510884073/amani-media` in your Hostinger Environment Variables.
 3. Restart the Node.js application and verify writability from **Admin Dashboard → Media Library → Verify Storage Folder**.
 
 ---
 
 ## 2. Hostinger Business Email (SMTP) Setup
 
-1. In **Hostinger hPanel → Emails**, ensure the mailbox **`bookings@amanistudios.live`** exists and is active.
+1. In **Hostinger hPanel → Emails**, ensure the mailbox **`bookings@amanistudios.live`** exists and is active, and verify SPF, DKIM, and DMARC DNS records are active for `amanistudios.live`.
 2. Note your Hostinger SMTP connection parameters:
    - **SMTP Host**: `smtp.hostinger.com`
    - **SMTP Port**: `465`
    - **Encryption**: `SSL/TLS` (`SMTP_SECURE=true`)
    - **Username**: `bookings@amanistudios.live`
    - **From Address**: `Amani Studio <bookings@amanistudios.live>`
-3. Set `SMTP_PASS` strictly as a server-side environment variable in Hostinger hPanel / systemd / PM2 (never commit `SMTP_PASS` to Git and never expose it with a `VITE_` prefix).
+3. Set `SMTP_PASS` strictly as a server-side environment variable in Hostinger hPanel (never commit `SMTP_PASS` to Git and never expose it with a `VITE_` prefix).
 
 ---
 
@@ -57,35 +57,38 @@ Uploaded photographs and generated thumbnails must **never** live inside deploym
 2. Add your Hostinger domains so Google Sign-In works for administrators (`ADMIN_OWNER_EMAIL=gakweve2016@gmail.com`):
    - `amanistudios.live`
    - `www.amanistudios.live`
-3. Confirm `firestore.rules` is deployed to database `ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064` so customer bookings/orders/messages PII stays restricted to verified admins and media metadata accepts `'hostinger-storage'`.
+3. Confirm `firestore.rules` (and `storage.rules` if needed) is deployed to database `ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064` so customer bookings/orders/messages PII and owner-only `admin_emails` management stay protected and media metadata accepts `'hostinger-storage'`.
 
 ---
 
 ## 4. Build, Start & Environment Variables on Hostinger
 
-- **Node.js Version**: `20.x` or `22.x` LTS
+- **Framework**: `Express`
+- **Runtime / Node.js Version**: `Node.js 22.x`
+- **Package Manager**: `npm`
+- **Root Directory**: `./`
+- **Entry File**: `dist/server.js`
 - **Build Command**:
   ```bash
-  npm install && npm run build
+  npm ci && npm run build
   ```
 - **Start Command**:
   ```bash
   npm start
   ```
-  *(Executes `NODE_ENV=production node dist/server.js`, binding to `process.env.PORT || 3000`.)*
+  *(Executes `NODE_ENV=production node dist/server.js`, binding to `0.0.0.0` on `process.env.PORT || 3000`.)*
 
-### Production `.env` Variables in Hostinger
+### Production Environment Variables in Hostinger
 ```env
 NODE_ENV=production
-PORT=3000
 APP_URL=https://amanistudios.live
 ALLOWED_HOSTS=amanistudios.live,www.amanistudios.live
 
 # Primary Admin Account (Firebase Auth Google Sign-In)
 ADMIN_OWNER_EMAIL=gakweve2016@gmail.com
 
-# Persistent Photograph Directory (outside public_html / hbuilds / dist)
-MEDIA_STORAGE_DIR=/home/<hostinger-user>/amani-media
+# Persistent Photograph Directory (outside public_html / hbuilds / .builds / dist)
+MEDIA_STORAGE_DIR=/home/u510884073/amani-media
 
 # Hostinger SMTP (bookings@amanistudios.live)
 EMAIL_PROVIDER=hostinger

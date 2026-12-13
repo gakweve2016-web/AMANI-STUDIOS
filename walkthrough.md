@@ -1,128 +1,91 @@
 # Security Summary
 
-**Reviewed Files**: 23
-**Issues Resolved**: 11
+**Reviewed Files**: 26
+**Issues Resolved**: 15
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Role & PII Access Control | `firestore.rules` | 206–305 | All staff accounts shared broad administrative access, allowing lower-privilege content editors to read or delete private customer bookings, equipment orders, inquiries, subscribers, and the admin user registry. | High | Fixed | Split permissions into three roles (`isOwner()`, `isAdminOrOwner()`, and `isStaffEditor()`). Restricted customer PII collections and destructive deletes to `owner` and `admin`, while keeping `editor` scoped to public CMS catalogs and media creation/updates. |
-| Storage Authorization & DB Path | `storage.rules` | 5–45 | Storage rules pointed to the `(default)` Firestore database path instead of the named database instance and omitted role verification on `admin_emails` records. | High | Fixed | Updated the Firestore cross-service path to the named database (`ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54`), enforced explicit role checks (`owner`/`admin`/`editor`), added thumbnail path validation, and excluded SVG uploads. |
-| SVG Script Execution Surface | `src/lib/validation.ts`, `src/lib/mediaProcessor.ts`, `src/server/seo.ts`, `firestore.rules`, `storage.rules` | 134–142 (`validation.ts`), 52 (`mediaProcessor.ts`) | `image/svg+xml` uploads and SVG URLs in SEO metadata (`ogImageUrl`, `faviconUrl`) could carry embedded `<script>` or event handlers. | High | Fixed | Removed `image/svg+xml` from allowed upload types, added client-side magic-byte inspection (`mediaProcessor.ts`), blocked `.svg`/XML/HTML headers in Firestore/Storage rules, and filtered `.svg`/`javascript:`/`data:` URLs in `isSafeSeoAssetUrl()`. |
-| Host Header Injection in SEO & Sitemaps | `server.ts` | 138 | `getOriginUrl()` trusted raw `Host` and `X-Forwarded-Host` headers directly when constructing canonical URLs, `<loc>` sitemap entries, and `robots.txt` directives. | Medium | Fixed | Validated hostnames against a strict hostname regex and an explicit domain allowlist (`localhost`, `127.0.0.1`, `.run.app`, `.web.app`, `.firebaseapp.com`, `amanistudio.*`, and `ALLOWED_HOSTS`). |
-| Unprotected Form Notification & Email Relay | `server.ts`, `src/lib/formToken.ts`, `src/components/public/*` | 404–466, 709–1040 | Public `/api/notify/*` routes accepted unauthenticated POSTs without replay protection or per-recipient cooldowns, and equipment orders had no server notification flow. | Medium | Fixed | Added HMAC-SHA256 signed single-use form tokens (`GET /api/form-token` + `requireValidFormToken` with dwell-time, same-origin, and honeypot checks), added `recipientEmailCooldown`, and wired `/api/notify/order`. |
-| Spoofable Rate-Limit Key | `src/server/rateLimit.ts` | 18–41 | `createRateLimiter` read the raw `X-Forwarded-For` header directly, letting callers rotate spoofed header values to bypass per-IP rate limits. | Medium | Fixed | Switched key derivation to Express's resolved `req.ip` (governed by `app.set('trust proxy', 1)` in `server.ts`). |
-| Email Header Injection | `src/server/email.ts`, `src/lib/validation.ts` | 77–83 (`validation.ts`) | User-supplied names/subjects flowed into outbound email headers without stripping `\r`, `\n`, or control characters. | Medium | Fixed | Added `sanitizeHeaderValue()` across `from`, `to`, `replyTo`, and `subject` (clamped to 180 characters). |
-| Missing HTTP Security Headers | `server.ts` | 162 | Server responses omitted `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and exposed `X-Powered-By`. | Low | Fixed | Disabled `x-powered-by`, added `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `Cache-Control: no-store, private` on `/api/admin`. |
-| Legacy Unauthenticated Upload Route & Stale Client Storage Flags | `server.ts`, `src/context/CmsContext.tsx` | 342 (`server.ts`) | Legacy `/api/admin/upload-media` endpoint and `localStorage` sync/deletion override flags created divergent persistence state. | Low | Fixed | Removed the legacy upload endpoint and `localStorage` override keys; standardized on Storage-first uploads (`uploadBytesResumable`) with atomic Firestore blob fallback (`media_blobs`). |
-| PII Listener Exposure in Admin Session | `src/context/CmsContext.tsx`, `src/pages/AdminDashboardPage.tsx`, `src/components/admin/AdminShopPanel.tsx` | 76–101 (`AdminDashboardPage.tsx`) | Client Firestore listeners for `bookings`, `product_orders`, `contact_messages`, and `newsletter_subscribers` subscribed for all authenticated staff roles, causing permission-denied crashes for `editor` accounts. | Medium | Fixed | Gated PII `onSnapshot` subscriptions and admin tabs strictly on `adminRole === 'owner' || adminRole === 'admin'` and handled snapshot errors with non-crashing `cmsError` alerts. |
-| Cloud Storage Bucket Provisioning | `src/context/CmsContext.tsx`, `src/components/admin/AdminMediaLibrary.tsx` | 1464 (`CmsContext.tsx`) | Firebase Storage bucket `gen-lang-client-0864974577.firebasestorage.app` currently returns HTTP 404 (Cloud Storage / Blaze billing not provisioned in Firebase Console). | Medium | Needs Follow-Up | Implemented Storage-first uploads with automatic chunked `media_blobs` Firestore fallback plus generated WebP/JPEG thumbnails and a one-click `Migrate Blob(s)` admin tool once the user enables Storage in Firebase Console. |
+| Role & PII Access Control | `firestore.rules` | 206–305, 550–594 | Staff accounts shared broad administrative access, allowing `editor` accounts to read/delete private PII collections (`bookings`, `product_orders`, `contact_messages`, `newsletter_subscribers`) and `admin_emails`. | High | Fixed | Split permissions into `isOwner()`, `isAdminOrOwner()`, and `isStaffEditor()`, restricting PII collections and destructive deletes to `admin`/`owner`. |
+| Non-Bootstrap Owner Escalation | `firestore.rules`, `server.ts`, `src/context/CmsContext.tsx`, `src/components/admin/AdminSettingsAndUsers.tsx` | 574–579 (`firestore.rules`), 81–145 (`server.ts`), 386–395 & 1890–1925 (`CmsContext.tsx`), 405–485 (`AdminSettingsAndUsers.tsx`) | Ordinary `admin` users could create/update `admin_emails` records in Firestore (including assigning `'owner'`), and backend/client role resolution accepted `'owner'` from `admin_emails` documents. | High | Fixed | Restricted `admin_emails` writes/deletes strictly to `isOwner()`, restricted non-bootstrap `admin_emails` documents and Express `verifyAdminServerSide` / `CmsContext` to `'admin' \| 'editor'`, added `requireOwner` middleware + `/api/admin/owner-check`, and gated Admin User UI controls behind `adminRole === 'owner'`. |
+| Storage Rules Named Database Alignment | `storage.rules` | 12–25 | `storage.rules` cross-service `firestore.exists`/`firestore.get` lookups referenced the pre-remix database ID (`ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54`) instead of `ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064`. | High | Fixed (Pending Rule Deploy) | Updated `storage.rules` to reference `/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/...` matching `firebase-applet-config.json`. |
+| Cloudflare R2 Dead Code & Package Removal | `package.json`, `src/server/r2.ts`, `server.ts`, `src/context/CmsContext.tsx`, `src/types/cms.ts` | — | Unused AWS SDK R2 dependencies, `src/server/r2.ts`, `/api/admin/media/{upload,presign,migrate-blob}` endpoints, and R2 CORS/delete branches remained despite Hostinger persistent storage + YouTube architecture. | Low | Fixed | Removed `@aws-sdk/client-s3` & `@aws-sdk/s3-request-presigner`, deleted `src/server/r2.ts`, removed R2 endpoints/branches, and verified `npm install` + `npm ci` + `npm audit` (0 vulnerabilities). |
+| Package Manager & Build Mismatch | `package.json`, `bun.lock`, `package-lock.json` | 45 (`package.json`) | Repo held `bun.lock` while Hostinger builds with `npm`; `esbuild@^0.25.0` conflicted with `vite@^8.3.0` (`ERESOLVE`) during `npm install`. | High | Fixed | Removed `bun.lock`, aligned `esbuild` to `^0.28.0`, generated synchronized `package-lock.json`, ran `npm audit fix`, and verified `npm ci`, `npm run build` (`dist/server.js`), and `NODE_ENV=production node dist/server.js`. |
+| SVG Script Execution Surface | `src/lib/validation.ts`, `src/lib/mediaProcessor.ts`, `src/server/hostingerMedia.ts`, `src/server/seo.ts`, `firestore.rules`, `storage.rules` | 135–143 (`validation.ts`), 134–219 (`hostingerMedia.ts`) | `image/svg+xml` uploads or SVG/data URLs in SEO metadata could carry embedded `<script>` or event handlers. | High | Fixed | Excluded `image/svg+xml` across client/server validation, enforced magic-byte inspection, pre-checked MIME headers before `express.raw` on `/api/admin/media/hostinger-upload`, set `X-Content-Type-Options: nosniff` + `index: false` on `/uploads`, and filtered unsafe URLs in `isSafeSeoAssetUrl()`. |
+| Host Header Injection in SEO & Sitemaps | `server.ts`, `vite.config.ts`, `scripts/generate-sitemap.ts` | 150–189 (`server.ts`) | Raw `Host`/`X-Forwarded-Host` could be reflected if unvalidated, and fallback domain used `amanistudio.rw` instead of `amanistudios.live`. | Medium | Fixed | Validated hostnames against `isAllowedHostname()` + `ALLOWED_HOSTS` allowlist and updated fallback origins to `https://amanistudios.live`. |
+| Unprotected Form Notification & Email Relay | `server.ts`, `src/lib/formToken.ts`, `src/components/public/*` | 545–655, 938–1282 (`server.ts`) | Public `/api/notify/*` routes needed replay protection, dwell timing, and per-recipient cooldowns. | Medium | Fixed | Enforced single-use HMAC-SHA256 `/api/form-token` verification, dwell timing, same-origin checks, honeypot check, `req.ip` rate limiting, and `recipientEmailCooldown`. |
+| API Error Serialization | `server.ts` | 1272–1294 | Body-parser `413`/`400` or unexpected `/api` errors risked HTML error formatting. | Low | Fixed | Added `/api` 4-argument JSON error middleware returning structured `{ error }` messages without stack traces. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| Admin API Authentication | `server.ts` (lines 56–137) | All `/api/admin/*` routes verify the Firebase ID token via `verifyIdToken()` and look up the caller's `admin_emails` record using their Bearer token before enforcing `requireFullAdmin` on privileged actions. |
-| Media Existence Check | `server.ts` (lines 342–375) | `/api/media-exists` normalizes paths, verifies `path.resolve` stays strictly inside `uploads/`, and blocks path traversal before checking disk presence. |
-| Client-Side File Validation | `src/lib/mediaProcessor.ts` | Validates binary magic bytes against declared MIME types, rejects SVG/HTML/XML content, enforces 15 MB image / 100 MB video caps, and extracts video poster frames client-side. |
-| Admin Bundle Isolation | `src/App.tsx` (lines 10–47) | `AdminDashboardPage` is lazy-loaded via `React.lazy` and `Suspense` so public site visitors do not download admin bundle code. |
+| Admin API Authentication & Owner Boundary | `server.ts` (`verifyAdminServerSide`, `requireOwner`, `requireFullAdmin`) | Verifies Firebase ID token (`email_verified === true`), never grants `'owner'` from `admin_emails` docs for non-bootstrap users, and enforces `Cache-Control: no-store, private`. |
+| Hostinger Persistent Photo Storage | `src/server/hostingerMedia.ts`, `server.ts` (`/uploads`, `/api/media-exists`, `/api/admin/media/hostinger-upload`) | Confines paths inside `MEDIA_STORAGE_DIR`, validates MIME header + magic bytes, blocks video disk uploads and SVG, prevents directory indexing, and emits `nosniff` headers. |
+| Client-Side File Validation | `src/lib/mediaProcessor.ts` | Validates binary magic bytes against declared MIME types, enforces 15 MB image cap, and extracts WebP/JPEG thumbnails client-side. |
+| Admin Bundle Isolation | `src/App.tsx` | `AdminDashboardPage` is lazy-loaded via `React.lazy` and `Suspense`. |
 
 ---
 
 ## PoC Verification
 
-### 1. Three-Tier Role Isolation & Unauthenticated Admin Access Control
+### 1. Three-Tier Role Isolation, Owner Boundary & Unauthenticated Admin Access Control
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Missing Role Separation & Unauthorized Admin Access |
+| Issue Type | Privilege Escalation & Unauthorized Admin Access |
 | Impact | High |
-| Affected File | `firestore.rules:206-305`, `server.ts:56-137, 547-660` |
-| Test Scenario | Unauthenticated HTTP requests to `GET /api/admin/verify`, `POST /api/admin/revalidate-cache`, and `GET /api/admin/email-status`, plus structural rule verification against `firestore.rules` and `storage.rules`. |
-
-#### How It Was Fixed
-Split `isAdmin()` into `isOwner()`, `isAdminOrOwner()`, and `isStaffEditor()` in `firestore.rules` and `storage.rules`, added `req.adminRole` extraction + `requireFullAdmin` in `server.ts`, and validated rules with `@firebase/eslint-plugin-security-rules` before deploying via `DeployRules`.
+| Affected File | `firestore.rules:25-43,574-579`, `server.ts:78-145,670-683` |
+| Test Scenario | Unauthenticated HTTP requests to `/api/admin/verify`, `/api/admin/owner-check`, `/api/admin/email-status`, `/api/admin/email-verify`, `/api/admin/email-test`, `/api/admin/media/hostinger-upload`, `/api/admin/delete-media`, plus rules & unit test verification. |
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Unauthenticated `GET /api/admin/verify`, `POST /api/admin/revalidate-cache`, and `GET /api/admin/email-status` arrive at `server.ts:56` | `verifyAdminServerSide` checks `req.headers.authorization` for `Bearer <token>` |
-| 2 | Missing Bearer token triggers early rejection at `server.ts:60` | Returns HTTP `401 {"error":"Missing Authorization Bearer token."}` |
-| 3 | `tests/security-and-validation.test.ts` + `npx eslint firestore.rules` verify `isAdminOrOwner()` isolation across PII collections (`bookings`, `product_orders`, `contact_messages`, `newsletter_subscribers`) | All 8 automated tests pass; ESLint exits `0`; `DeployRules` RPC succeeds (`{}`) |
+| 1 | Unauthenticated callers hit all `/api/admin/*` endpoints on both port `3000` (dev) and port `3099` (`dist/server.js` prod) | Rejected with HTTP `401 {"error":"Missing Authorization Bearer token."}` |
+| 2 | `npx eslint firestore.rules` and `tests/security-and-validation.test.ts` validate `isOwner()` on `admin_emails` `create, update, delete` and `isAdminOrOwner()` on PII collections | ESLint exits `0`; all 15 unit tests pass |
 
 #### Conclusion
-**Fix Verified** - Unauthenticated callers are rejected with HTTP 401 and `editor` accounts cannot access PII collections or privileged administrative endpoints.
+**Fix Verified** (Firestore & Storage rule updates are staged locally in `firestore.rules` and `storage.rules` awaiting explicit user approval before deploying to Firebase).
 
 ---
 
-### 2. SVG Upload & Metadata Injection Prevention
+### 2. Hostinger Static Serving, Path Traversal & Spoofed Host Header Prevention
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Stored Script Execution Surface (SVG Upload & SEO Assets) |
-| Impact | High |
-| Affected File | `src/lib/validation.ts:134`, `src/lib/mediaProcessor.ts:52`, `src/server/seo.ts:166`, `firestore.rules`, `storage.rules` |
-| Test Scenario | Supplying `image/svg+xml`, `.svg`/`.svgz` URLs, `javascript:alert(1)`, and `data:image/svg+xml;base64,...` to `ALLOWED_IMAGE_MIME_TYPES`, `isSafeSeoAssetUrl()`, and Firestore/Storage rules. |
-
-#### How It Was Fixed
-Excluded `image/svg+xml` from `ALLOWED_IMAGE_MIME_TYPES` and `<input accept>` lists, added client binary magic-byte + header checks in `mediaProcessor.ts`, disallowed SVG MIME types in `firestore.rules`/`storage.rules`, and gated SEO tags via `isSafeSeoAssetUrl()`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | `ALLOWED_IMAGE_MIME_TYPES` checked in `tests/security-and-validation.test.ts` | `image/svg+xml` is rejected |
-| 2 | `isSafeSeoAssetUrl()` evaluates `.svg`, `.svgz`, `data:image/svg+xml`, and `javascript:` payloads | All unsafe URLs return `false` (`server.ts`/`seo.ts` omit them from `<meta>`/`<link>`) |
-| 3 | `firestore.rules` & `storage.rules` assertions verify exclusion of `image/svg+xml` | **Handled Safely** |
-
-#### Conclusion
-**Fix Verified** - SVG uploads and unsafe SEO asset URLs are blocked consistently across browser validation, database/storage rules, and server-side HTML rendering.
-
----
-
-### 3. Host Header Injection on Sitemap & Robots Endpoints
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Host Header Poisoning |
+| Issue Type | Path Traversal, Content Sniffing & Host Header Poisoning |
 | Impact | Medium |
-| Affected File | `server.ts:138` |
-| Test Scenario | `GET /sitemap.xml` and `GET /robots.txt` sent with spoofed headers `Host: evil.com` and `X-Forwarded-Host: evil.com`. |
-
-#### How It Was Fixed
-`getOriginUrl()` extracts only the first header token, enforces strict hostname character validation, and restricts reflected hosts to an allowlist (`localhost`, `127.0.0.1`, `.run.app`, `.web.app`, `.firebaseapp.com`, `amanistudio.*`, and `ALLOWED_HOSTS`).
+| Affected File | `server.ts:150-189,405-445,658-678` |
+| Test Scenario | Live requests against port `3000` and `dist/server.js` (`3099`) for `/uploads/`, `/uploads/media/_verify_tmp/probe.png`, `/api/media-exists?url=/uploads/../../package.json`, `/sitemap.xml`, and `/robots.txt` with `Host: evil.com`. |
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Request reaches `/sitemap.xml` (`server.ts:493`) and `/robots.txt` (`server.ts:534`) with `Host: evil.com` | Calls `getOriginUrl(req)` |
-| 2 | `getOriginUrl(req)` validates against `ALLOWED_HOST_PATTERNS` (`server.ts:144`) | `evil.com` fails allowlist check and falls back to `DEFAULT_ORIGIN` |
-| 3 | Live `curl`/Node `http.request` check inspects response bodies | HTTP `200`, `reflects evil.com: false` |
+| 1 | `GET /uploads/` directory request | Returns `404 Media file not found` (`index: false`) |
+| 2 | `GET /uploads/media/_verify_tmp/probe.png` | Returns `200` with `X-Content-Type-Options: nosniff` |
+| 3 | `GET /api/media-exists?url=/uploads/../../package.json` | Returns `200 {"exists":false}` |
+| 4 | `GET /sitemap.xml` and `GET /robots.txt` with `Host: evil.com` | Returns `200` with zero reflection of `evil.com` |
 
 #### Conclusion
-**Fix Verified** - Spoofed `Host` and `X-Forwarded-Host` headers are never reflected in sitemap URLs, robots directives, or canonical tags.
+**Fix Verified** - Local storage confinement, `nosniff`, non-indexing `/uploads`, and Host allowlisting are verified in both dev and `dist/server.js` production builds.
 
 ---
 
-### 4. Form Replay, Honeypot Bypass, Rate-Limit Spoofing & Path Traversal
+### 3. Form Anti-Bot Replay, Honeypot & Malformed Payload Handling
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Anti-Bot Replay, Rate-Limit Bypass, and Local File Path Traversal |
+| Issue Type | Anti-Bot Replay & Error Serialization |
 | Impact | Medium |
-| Affected File | `server.ts:342, 404-466, 709, 929`, `src/server/rateLimit.ts:18-41` |
-| Test Scenario | Live HTTP requests against `http://localhost:3000`: (a) `/api/media-exists?url=/uploads/../../package.json`; (b) `POST /api/notify/booking` with missing token, `_hp: "spam-bot"`, valid single-use token, and immediate replay; (c) `POST /api/notify/order`; (d) spoofed `X-Forwarded-For` unit test on `createRateLimiter`. |
-
-#### How It Was Fixed
-Constrained `/api/media-exists` with `path.resolve` boundary checks inside `uploads/`, switched rate limiting to `req.ip`, and enforced single-use HMAC-SHA256 tokens + dwell timing + honeypot validation on `/api/notify/*`.
+| Affected File | `server.ts:545-655,1272-1294` |
+| Test Scenario | Live POSTs to `/api/notify/booking` on ports `3000` and `3099` with missing token, `_hp: "bot"`, malformed JSON, invalid payload, and replayed token. |
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | `GET /api/media-exists?url=/uploads/../../package.json` | HTTP `200 {"exists":false}` (blocked outside `uploads/`) |
-| 2 | `POST /api/notify/booking` without `X-Form-Token` | HTTP `403 {"error":"Missing or invalid form session token."}` |
-| 3 | `GET /api/form-token` -> `800ms` dwell -> `POST /api/notify/booking` with `_hp: "spam-bot"` | HTTP `400 {"error":"Spam check triggered."}` |
-| 4 | Fresh token -> `800ms` dwell -> `POST /api/notify/booking` (valid), then immediate replay of same token | First call HTTP `200 {"configured":true,"adminDelivered":true,"customerDelivered":true}`; replay HTTP `403 {"error":"Form session token has already been used."}` |
-| 5 | Fresh token -> `800ms` dwell -> `POST /api/notify/order` (valid) | HTTP `200 {"configured":true,"adminDelivered":true,"customerDelivered":true}` |
-| 6 | Unit test sends 3 requests from `req.ip: 198.51.100.10` with rotating `x-forwarded-for` headers | 3rd request blocked with HTTP `429` + `Retry-After` header |
+| 1 | `POST /api/notify/booking` without `X-Form-Token` | HTTP `403` |
+| 2 | `POST /api/notify/booking` with `_hp: "bot"` after 700ms dwell | HTTP `400 {"error":"Spam check triggered."}` |
+| 3 | `POST /api/notify/booking` with invalid JSON body `{bad-json` | HTTP `400 {"error":"Malformed JSON request body."}` |
+| 4 | Valid single-use token submitted with invalid payload, then immediately replayed | First request HTTP `400` validation; replay HTTP `403` |
 
 #### Conclusion
-**Fix Verified** - Path traversal, missing/replayed form tokens, honeypot submissions, and `X-Forwarded-For` rate-limit spoofing are all blocked cleanly.
+**Fix Verified** - Replay, honeypot, and malformed JSON error responses behave cleanly across dev and `dist/server.js`.

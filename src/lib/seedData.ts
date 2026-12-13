@@ -13,7 +13,6 @@ import type {
 export const OWNER_EMAIL = 'gakweve2016@gmail.com';
 export const BOOTSTRAP_OWNER_EMAILS = [
   'gakweve2016@gmail.com',
-  'ublaise775@gmail.com',
 ] as const;
 
 export function isBootstrapOwnerEmail(email?: string | null): boolean {

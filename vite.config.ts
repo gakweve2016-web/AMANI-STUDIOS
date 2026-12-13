@@ -36,7 +36,7 @@ export default defineConfig(() => {
               const origin =
                 process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
                   ? process.env.APP_URL
-                  : process.env.SITE_URL || 'https://amanistudio.rw';
+                  : process.env.SITE_URL || 'https://amanistudios.live';
               const {settings, services} = await getPublicCmsForSeo();
               await writeStaticSitemapFile({
                 outputPath: 'dist/sitemap.xml',

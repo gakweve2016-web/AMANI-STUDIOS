@@ -285,18 +285,6 @@ export interface HostingerStorageStatus {
   reason?: string;
 }
 
-export interface R2ProviderStatus {
-  configured: boolean;
-  provider: 'cloudflare-r2' | 'none';
-  bucketName: string;
-  publicBaseUrl: string;
-  endpoint: string;
-  hasAccountId: boolean;
-  hasAccessKey: boolean;
-  hasSecretKey: boolean;
-  reason?: string;
-}
-
 export interface ProductItem {
   id: string;
   name: string;

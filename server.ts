@@ -9,9 +9,7 @@ import {
   ALLOWED_IMAGE_MIME_TYPES,
   ALLOWED_VIDEO_MIME_TYPES,
   FIELD_LIMITS,
-  MAX_IMAGE_BYTES,
   MAX_PRICE_VALUE,
-  MAX_VIDEO_BYTES,
   isValidEmail,
 } from './src/lib/validation';
 import {
@@ -22,19 +20,10 @@ import {
   wrapEmailTemplate,
 } from './src/server/email';
 import {
-  buildR2ObjectKey,
-  createR2PresignedUpload,
-  deleteR2Object,
-  getR2Status,
-  isAllowedR2MimeType,
-  isSafeR2Key,
-  uploadBufferToR2,
-  verifyR2Connection,
-} from './src/server/r2';
-import {
   deleteHostingerUploadedImage,
   getHostingerMediaConfig,
   getHostingerStorageStatus,
+  isAllowedHostingerImageMime,
   saveHostingerUploadedImage,
 } from './src/server/hostingerMedia';
 import { createEmailCooldownLimiter, createRateLimiter } from './src/server/rateLimit';
@@ -56,7 +45,7 @@ try {
 
 const OWNER_EMAIL = (process.env.ADMIN_OWNER_EMAIL || 'gakweve2016@gmail.com').trim().toLowerCase();
 const BOOTSTRAP_OWNER_EMAILS = new Set(
-  [OWNER_EMAIL, 'gakweve2016@gmail.com', 'ublaise775@gmail.com'].filter(Boolean)
+  [OWNER_EMAIL, 'gakweve2016@gmail.com'].filter(Boolean)
 );
 const BUSINESS_EMAIL_FALLBACK = 'bookings@amanistudios.live';
 
@@ -80,7 +69,7 @@ interface AuthenticatedRequest extends Request {
   adminRole?: AdminRole;
 }
 
-const VALID_ADMIN_ROLES = new Set<AdminRole>(['owner', 'admin', 'editor']);
+const VALID_NON_OWNER_ADMIN_ROLES = new Set<AdminRole>(['admin', 'editor']);
 
 async function verifyAdminServerSide(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
@@ -121,7 +110,7 @@ async function verifyAdminServerSide(req: AuthenticatedRequest, res: Response, n
       fields?: { role?: { stringValue?: string } };
     } | null;
     const rawRole = docJson?.fields?.role?.stringValue as AdminRole | undefined;
-    if (!rawRole || !VALID_ADMIN_ROLES.has(rawRole)) {
+    if (!rawRole || !VALID_NON_OWNER_ADMIN_ROLES.has(rawRole)) {
       return res.status(403).json({ error: 'Administrator role could not be verified.' });
     }
 
@@ -133,6 +122,13 @@ async function verifyAdminServerSide(req: AuthenticatedRequest, res: Response, n
       error: error instanceof Error ? `Token verification failed: ${error.message}` : 'Invalid authentication token.',
     });
   }
+}
+
+function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.adminRole !== 'owner') {
+    return res.status(403).json({ error: 'Requires primary studio owner privileges.' });
+  }
+  return next();
 }
 
 function requireFullAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -202,8 +198,6 @@ async function startServer() {
     if (originHeader) {
       try {
         const parsed = new URL(originHeader);
-        const r2Base = getR2Status().publicBaseUrl;
-        const r2Host = r2Base ? new URL(r2Base).hostname.toLowerCase() : '';
         const appUrlHost =
           process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
             ? new URL(process.env.APP_URL).hostname.toLowerCase()
@@ -211,7 +205,6 @@ async function startServer() {
         const reqHostname = parsed.hostname.toLowerCase();
         if (
           isAllowedHostname(reqHostname) ||
-          (r2Host && reqHostname === r2Host) ||
           (appUrlHost && reqHostname === appUrlHost)
         ) {
           res.setHeader('Access-Control-Allow-Origin', originHeader);
@@ -409,7 +402,18 @@ async function startServer() {
     }
   });
 
-  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '365d', dotfiles: 'deny' }));
+  app.use(
+    '/uploads',
+    express.static(UPLOADS_DIR, {
+      index: false,
+      maxAge: '365d',
+      dotfiles: 'deny',
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      },
+    })
+  );
   app.use('/uploads', (_req, res) => {
     return res.status(404).type('text/plain').send('Media file not found');
   });
@@ -452,6 +456,18 @@ async function startServer() {
   app.post(
     '/api/admin/media/hostinger-upload',
     verifyAdminServerSide,
+    (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      const contentType = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (!isAllowedHostingerImageMime(contentType)) {
+        return res.status(400).json({
+          error: `Unsupported image format "${contentType || 'unknown'}". Hostinger storage accepts JPEG, PNG, WebP, AVIF, GIF, and ICO photographs. Use YouTube links for showcase videos.`,
+        });
+      }
+      return next();
+    },
     express.raw({
       type: ALLOWED_IMAGE_MIME_TYPES.filter((m) => m !== 'image/svg+xml'),
       limit: '15mb',
@@ -484,57 +500,6 @@ async function startServer() {
             err instanceof Error
               ? err.message
               : 'Failed to save photograph to Hostinger persistent storage.',
-        });
-      }
-    }
-  );
-
-  // Direct server-proxied binary upload fallback to Cloudflare R2 (legacy compatibility)
-  app.post(
-    '/api/admin/media/upload',
-    verifyAdminServerSide,
-    express.raw({
-      type: [...ALLOWED_IMAGE_MIME_TYPES, ...ALLOWED_VIDEO_MIME_TYPES],
-      limit: '100mb',
-    }),
-    async (req: AuthenticatedRequest, res) => {
-      try {
-        const r2Status = getR2Status();
-        if (!r2Status.configured) {
-          return res.status(400).json({ error: r2Status.reason || 'Cloudflare R2 is not configured.' });
-        }
-
-        const rawKey = typeof req.query.key === 'string' ? req.query.key.trim() : '';
-        const contentType = String(req.headers['content-type'] || '')
-          .split(';')[0]
-          .trim()
-          .toLowerCase();
-
-        if (!isSafeR2Key(rawKey)) {
-          return res.status(400).json({ error: 'Invalid or missing R2 object key.' });
-        }
-        if (!isAllowedR2MimeType(contentType)) {
-          return res.status(400).json({ error: 'Unsupported media MIME type.' });
-        }
-        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-          return res.status(400).json({ error: 'Uploaded media body is empty.' });
-        }
-
-        const isImage = ALLOWED_IMAGE_MIME_TYPES.includes(contentType);
-        const maxBytes = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
-        if (req.body.length > maxBytes) {
-          return res.status(413).json({ error: 'Uploaded media exceeds maximum allowed size.' });
-        }
-
-        const uploaded = await uploadBufferToR2({
-          key: rawKey,
-          buffer: req.body,
-          contentType,
-        });
-        return res.json(uploaded);
-      } catch (err) {
-        return res.status(400).json({
-          error: err instanceof Error ? err.message : 'Failed to upload media to Cloudflare R2.',
         });
       }
     }
@@ -678,7 +643,16 @@ async function startServer() {
 
   // --- Admin Auth & Role Verification ---
   app.get('/api/admin/verify', verifyAdminServerSide, (req: AuthenticatedRequest, res) => {
-    return res.json({ authorized: true, email: req.adminEmail, role: req.adminRole });
+    return res.json({
+      authorized: true,
+      email: req.adminEmail,
+      role: req.adminRole,
+      isOwner: req.adminRole === 'owner',
+    });
+  });
+
+  app.get('/api/admin/owner-check', verifyAdminServerSide, requireOwner, (req: AuthenticatedRequest, res) => {
+    return res.json({ owner: true, email: req.adminEmail });
   });
 
   app.post('/api/admin/revalidate-cache', verifyAdminServerSide, (_req, res) => {
@@ -698,96 +672,9 @@ async function startServer() {
     return res.json({ ...check, ok: true });
   });
 
-  app.post('/api/admin/media/presign', verifyAdminServerSide, async (req, res) => {
-    try {
-      const r2Status = getR2Status();
-      if (!r2Status.configured) {
-        return res.status(400).json({ error: r2Status.reason || 'Cloudflare R2 is not configured.' });
-      }
-
-      const filename = typeof req.body?.filename === 'string' ? req.body.filename.trim() : 'media';
-      const contentType =
-        typeof req.body?.contentType === 'string'
-          ? req.body.contentType.split(';')[0].trim().toLowerCase()
-          : '';
-      const category = typeof req.body?.category === 'string' ? req.body.category.trim() : 'General';
-      const isThumbnail = Boolean(req.body?.isThumbnail);
-      const uniquePrefix =
-        typeof req.body?.uniquePrefix === 'string' ? req.body.uniquePrefix.trim() : undefined;
-      const sizeBytes = Number(req.body?.sizeBytes);
-
-      if (!isAllowedR2MimeType(contentType)) {
-        return res.status(400).json({ error: `Unsupported media content type: ${contentType}` });
-      }
-
-      if (Number.isFinite(sizeBytes)) {
-        const isImage = ALLOWED_IMAGE_MIME_TYPES.includes(contentType);
-        const maxBytes = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
-        if (sizeBytes <= 0 || sizeBytes > maxBytes) {
-          return res.status(413).json({ error: 'Media file exceeds the allowed size limit.' });
-        }
-      }
-
-      const key = buildR2ObjectKey(category, filename, { isThumbnail, uniquePrefix });
-      const signed = await createR2PresignedUpload({ key, contentType });
-      return res.json(signed);
-    } catch (err) {
-      return res.status(400).json({
-        error: err instanceof Error ? err.message : 'Unable to generate R2 presigned upload URL.',
-      });
-    }
-  });
-
-  app.post('/api/admin/media/migrate-blob', verifyAdminServerSide, requireFullAdmin, async (req, res) => {
-    try {
-      const r2Status = getR2Status();
-      if (!r2Status.configured) {
-        return res.status(400).json({ error: r2Status.reason || 'Cloudflare R2 is not configured.' });
-      }
-
-      const blobId = typeof req.body?.blobId === 'string' ? req.body.blobId.trim() : '';
-      if (!/^[a-zA-Z0-9_-]{4,128}$/.test(blobId)) {
-        return res.status(400).json({ error: 'Invalid Firestore media blob identifier.' });
-      }
-
-      const resolved = await resolvePersistentMediaBlob(blobId);
-      if (!resolved) {
-        return res.status(404).json({ error: 'Media blob not found in Firestore.' });
-      }
-
-      const buffer = await fs.promises.readFile(resolved.filePath);
-      const category = typeof req.body?.category === 'string' ? req.body.category : 'General';
-      const filename = typeof req.body?.filename === 'string' ? req.body.filename : `${blobId}.bin`;
-      const isThumbnail = Boolean(req.body?.isThumbnail);
-      const key = buildR2ObjectKey(category, filename, { isThumbnail });
-
-      const uploaded = await uploadBufferToR2({
-        key,
-        buffer,
-        contentType: resolved.mimeType,
-      });
-
-      return res.json({
-        ...uploaded,
-        mimeType: resolved.mimeType,
-      });
-    } catch (err) {
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to migrate media blob to Cloudflare R2.',
-      });
-    }
-  });
-
   app.post('/api/admin/delete-media', verifyAdminServerSide, requireFullAdmin, async (req, res) => {
     try {
       const storagePath = typeof req.body?.storagePath === 'string' ? req.body.storagePath.trim() : '';
-      if (storagePath.startsWith('amani-studio/')) {
-        if (!isSafeR2Key(storagePath)) {
-          return res.status(400).json({ error: 'Invalid R2 media storage path.' });
-        }
-        const deleted = await deleteR2Object(storagePath);
-        return res.json({ ok: true, provider: 'cloudflare-r2', deleted });
-      }
       if (storagePath.startsWith('firestore-blob/')) {
         const blobId = storagePath.slice('firestore-blob/'.length);
         if (/^[a-zA-Z0-9_-]{4,128}$/.test(blobId)) {
@@ -1278,6 +1165,31 @@ async function startServer() {
       adminDelivered,
       customerDelivered,
       ...(lastError ? { reason: lastError } : {}),
+    });
+  });
+
+  // API JSON error handler (ensures body-parser 413/400 and API errors return clean JSON without stack traces)
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const type =
+      typeof err === 'object' && err !== null && 'type' in err
+        ? String((err as { type?: unknown }).type || '')
+        : '';
+    if (type === 'entity.too.large' || status === 413) {
+      return res.status(413).json({ error: 'Request payload exceeds the maximum allowed size.' });
+    }
+    if (type === 'entity.parse.failed' || (err instanceof SyntaxError && status === 400)) {
+      return res.status(400).json({ error: 'Malformed JSON request body.' });
+    }
+    return res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: 'Unexpected server error.',
     });
   });
 

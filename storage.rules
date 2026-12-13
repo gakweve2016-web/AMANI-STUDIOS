@@ -8,20 +8,20 @@ service firebase.storage {
 
     function isStaff() {
       return isVerified() && (
-        request.auth.token.email in ['gakweve2016@gmail.com', 'ublaise775@gmail.com'] ||
+        request.auth.token.email == 'gakweve2016@gmail.com' ||
         (
-          firestore.exists(/databases/ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54/documents/admin_emails/$(request.auth.token.email)) &&
-          firestore.get(/databases/ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54/documents/admin_emails/$(request.auth.token.email)).data.role in ['owner', 'admin', 'editor']
+          firestore.exists(/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/$(request.auth.token.email)) &&
+          firestore.get(/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/$(request.auth.token.email)).data.role in ['owner', 'admin', 'editor']
         )
       );
     }
 
     function isAdminOrOwner() {
       return isVerified() && (
-        request.auth.token.email in ['gakweve2016@gmail.com', 'ublaise775@gmail.com'] ||
+        request.auth.token.email == 'gakweve2016@gmail.com' ||
         (
-          firestore.exists(/databases/ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54/documents/admin_emails/$(request.auth.token.email)) &&
-          firestore.get(/databases/ai-studio-gemini-429ea3a8-71ad-43af-b446-c53c480d6d54/documents/admin_emails/$(request.auth.token.email)).data.role in ['owner', 'admin']
+          firestore.exists(/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/$(request.auth.token.email)) &&
+          firestore.get(/databases/ai-studio-remixamanistudio-3be8b973-120f-492f-813f-4974186bc064/documents/admin_emails/$(request.auth.token.email)).data.role in ['owner', 'admin']
         )
       );
     }

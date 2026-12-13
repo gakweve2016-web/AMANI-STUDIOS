@@ -387,7 +387,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           const adminDoc = await getDoc(doc(db, 'admin_emails', normalizedEmail));
           if (adminDoc.exists()) {
             const roleVal = (adminDoc.data() as { role?: AdminRole }).role;
-            if (roleVal === 'owner' || roleVal === 'admin' || roleVal === 'editor') {
+            if (roleVal === 'admin' || roleVal === 'editor') {
               authorized = true;
               detectedRole = roleVal;
             }
@@ -1094,7 +1094,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (storagePath.startsWith('uploads/') || storagePath.startsWith('amani-studio/')) {
+      if (storagePath.startsWith('uploads/')) {
         try {
           const token = await getAuthToken();
           if (!token) return;
@@ -1109,18 +1109,13 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Non-blocking file cleanup
         }
-        if (storagePath.startsWith('uploads/')) return;
-      }
-
-      if (storagePath.startsWith('amani-studio/')) {
-        // Also clean up Firebase Storage only if legacy Firebase Storage object existed
         return;
       }
 
       try {
         await deleteObject(ref(storage, storagePath));
       } catch {
-        // Ignore missing Firebase Storage object
+        // Ignore missing legacy Firebase Storage object
       }
     },
     [getAuthToken]
@@ -1894,12 +1889,20 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const addAdminUser = useCallback(
     async (email: string, name: string, role: AdminRole) => {
+      if (adminRole !== 'owner') {
+        throw new Error('Only the primary studio owner can add or modify administrator accounts.');
+      }
       const normalized = email.trim().toLowerCase();
+      const safeRole: AdminRole = isBootstrapOwnerEmail(normalized)
+        ? role
+        : role === 'editor'
+          ? 'editor'
+          : 'admin';
       try {
         await setDoc(doc(db, 'admin_emails', normalized), {
           email: normalized,
           name: name.trim() || normalized,
-          role,
+          role: safeRole,
           addedBy: user?.email || OWNER_EMAIL,
           addedAt: serverTimestamp(),
         });
@@ -1907,16 +1910,25 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.WRITE, `admin_emails/${normalized}`);
       }
     },
-    [user]
+    [adminRole, user]
   );
 
-  const removeAdminUser = useCallback(async (emailId: string) => {
-    try {
-      await deleteDoc(doc(db, 'admin_emails', emailId));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `admin_emails/${emailId}`);
-    }
-  }, []);
+  const removeAdminUser = useCallback(
+    async (emailId: string) => {
+      if (adminRole !== 'owner') {
+        throw new Error('Only the primary studio owner can revoke administrator accounts.');
+      }
+      if (isBootstrapOwnerEmail(emailId)) {
+        throw new Error('Primary owner account cannot be removed.');
+      }
+      try {
+        await deleteDoc(doc(db, 'admin_emails', emailId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `admin_emails/${emailId}`);
+      }
+    },
+    [adminRole]
+  );
 
   const value: CmsContextValue = {
     loading,
