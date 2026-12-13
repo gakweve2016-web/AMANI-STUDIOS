@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --studio-canvas: #f8f7f4;
+  --studio-canvas-95: rgba(248, 247, 244, 0.95);
+  --studio-canvas-98: rgba(248, 247, 244, 0.98);
+  --studio-surface: #ffffff;
+  --studio-surface-hover: #faf9f6;
+  --studio-surface-warm: #efece6;
+  --studio-surface-warm-70: rgba(239, 236, 230, 0.7);
+  --studio-surface-muted: #f8f7f4;
+  --studio-surface-muted-50: rgba(248, 247, 244, 0.55);
+  --studio-obsidian: #0e0e10;
+  --studio-obsidian-elevated: #18181b;
+  --studio-ink: #141413;
+  --studio-ink-secondary: #44403c;
+  --studio-ink-muted: #57534e;
+  --studio-ink-subtle: #78716c;
+  --studio-border: #e4e0d8;
+  --studio-border-strong: #d6d3d1;
+  --studio-bronze: #b45309;
+  --studio-bronze-hover: #92400e;
+  --studio-amber: #f59e0b;
+  --studio-accent-btn: #b45309;
+  --studio-accent-btn-hover: #92400e;
+  --studio-primary-bg: #141413;
+  --studio-primary-hover: #292524;
+  --studio-primary-text: #ffffff;
+  --studio-shadow-btn: rgba(20, 20, 19, 0.24);
+  --studio-shadow-btn-active: rgba(20, 20, 19, 0.2);
+  --studio-shadow-card: rgba(20, 20, 19, 0.16);
+  --studio-header-shadow: rgba(20, 20, 19, 0.2);
+  --studio-success-bg: #dcfce7;
+  --studio-success-border: #bbf7d0;
+  --studio-success-text: #166534;
+  --studio-error-bg: #fef2f2;
+  --studio-error-border: #fecaca;
+  --studio-error-text: #991b1b;
+  --studio-warning-bg: #fffbeb;
+  --studio-warning-border: #fde68a;
+  --studio-warning-text: #92400e;
+  --studio-info-bg: #dbeafe;
+  --studio-info-border: #bfdbfe;
+  --studio-info-text: #1e40af;
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --studio-canvas: #0e0e10;
+  --studio-canvas-95: rgba(14, 14, 16, 0.94);
+  --studio-canvas-98: rgba(14, 14, 16, 0.98);
+  --studio-surface: #18181b;
+  --studio-surface-hover: #202025;
+  --studio-surface-warm: #141417;
+  --studio-surface-warm-70: rgba(28, 28, 33, 0.85);
+  --studio-surface-muted: #121215;
+  --studio-surface-muted-50: rgba(24, 24, 27, 0.72);
+  --studio-obsidian: #09090b;
+  --studio-obsidian-elevated: #18181b;
+  --studio-ink: #f5f4f0;
+  --studio-ink-secondary: #d6d3d1;
+  --studio-ink-muted: #b5afa8;
+  --studio-ink-subtle: #9b958e;
+  --studio-border: #27272d;
+  --studio-border-strong: #3a3a43;
+  --studio-bronze: #f59e0b;
+  --studio-bronze-hover: #fbbf24;
+  --studio-amber: #f59e0b;
+  --studio-accent-btn: #b45309;
+  --studio-accent-btn-hover: #d97706;
+  --studio-primary-bg: #f5f4f0;
+  --studio-primary-hover: #e7e5e4;
+  --studio-primary-text: #141413;
+  --studio-shadow-btn: rgba(0, 0, 0, 0.55);
+  --studio-shadow-btn-active: rgba(0, 0, 0, 0.45);
+  --studio-shadow-card: rgba(0, 0, 0, 0.55);
+  --studio-header-shadow: rgba(0, 0, 0, 0.65);
+  --studio-success-bg: rgba(20, 83, 45, 0.35);
+  --studio-success-border: rgba(34, 197, 94, 0.35);
+  --studio-success-text: #86efac;
+  --studio-error-bg: rgba(127, 29, 29, 0.38);
+  --studio-error-border: rgba(248, 113, 113, 0.38);
+  --studio-error-text: #fca5a5;
+  --studio-warning-bg: rgba(120, 53, 15, 0.35);
+  --studio-warning-border: rgba(245, 158, 11, 0.38);
+  --studio-warning-text: #fcd34d;
+  --studio-info-bg: rgba(30, 58, 138, 0.38);
+  --studio-info-border: rgba(96, 165, 250, 0.38);
+  --studio-info-text: #93c5fd;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--studio-canvas);
+    color: var(--studio-ink);
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: var(--studio-canvas);
+    color: var(--studio-ink);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  h1, h2, .font-editorial {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--studio-bronze);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .btn-studio {
+    transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+    transition-duration: 240ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .btn-studio:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 24px -12px var(--studio-shadow-btn);
+  }
+
+  .btn-studio:active:not(:disabled) {
+    transform: translateY(0) scale(0.985);
+    box-shadow: 0 4px 10px -6px var(--studio-shadow-btn-active);
+    transition-duration: 120ms;
+  }
+
+  .btn-studio:disabled {
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+  }
+
+  .btn-icon-right {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .btn-studio:hover:not(:disabled) .btn-icon-right,
+  .group:hover .btn-icon-right {
+    transform: translateX(3px);
+  }
+
+  .btn-icon-left {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .btn-studio:hover:not(:disabled) .btn-icon-left,
+  .group:hover .btn-icon-left {
+    transform: translateX(-3px);
+  }
+
+  .btn-icon-up-right {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .btn-studio:hover:not(:disabled) .btn-icon-up-right,
+  .group:hover .btn-icon-up-right {
+    transform: translate(2px, -2px);
+  }
+
+  .card-studio {
+    transition-property: transform, border-color, box-shadow, background-color;
+    transition-duration: 320ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .card-studio:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 18px 34px -20px var(--studio-shadow-card);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .btn-studio:hover:not(:disabled),
+  .btn-studio:active:not(:disabled),
+  .card-studio:hover {
+    transform: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* Google Translate legacy top banner & tooltip suppression */
+iframe.goog-te-banner-frame,
+.goog-te-banner-frame.skiptranslate,
+body > .skiptranslate,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+#goog-gt-tt,
+.goog-tooltip,
+.goog-tooltip:hover {
+  display: none !important;
+  visibility: hidden !important;
+}
+
+body {
+  top: 0px !important;
+  position: static !important;
+}
+
+.goog-text-highlight {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}

@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/about_amani_studio_1795005477700.jpg</image:loc>
+      <image:title>Amani Studio</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/privacy</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/terms</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/photography</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_photography_studio_1795005474325.jpg</image:loc>
+      <image:title>Photography Services</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/videography</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_videography_cinema_1795005475688.jpg</image:loc>
+      <image:title>Videography &amp; Film Production</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/events-conferences</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_events_conference_1795005475379.jpg</image:loc>
+      <image:title>Events, Conferences &amp; Live Coverage</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/sound-systems</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/offer_sound_events_1795005477102.jpg</image:loc>
+      <image:title>Sound Systems &amp; Audio Engineering</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/podcast-production</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_podcast_studio_1795005475429.jpg</image:loc>
+      <image:title>Podcast Studio &amp; Video Production</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/corporate-creative-media</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_creative_production_1795005476232.jpg</image:loc>
+      <image:title>Corporate &amp; Creative Media Production</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/livestreaming</loc>
+    <lastmod>2026-11-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/hero_events_conference_1795005475379.jpg</image:loc>
+      <image:title>Livestreaming &amp; Live Broadcast</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/services/promotional-materials</loc>
+    <lastmod>2026-11-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <image:image>
+      <image:loc>https://ais-dev-totumknfscsnqfhhiwio4n-109716144095.europe-west2.run.app/src/assets/images/service_promo_materials_1795181571897.jpg</image:loc>
+      <image:title>Promotional Materials &amp; Event Branding</image:title>
+    </image:image>
+  </url>
+</urlset>

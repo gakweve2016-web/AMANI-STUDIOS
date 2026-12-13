@@ -1,0 +1,612 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner() {
+      return isVerified() && request.auth.token.email in ['gakweve2016@gmail.com', 'ublaise775@gmail.com'];
+    }
+
+    function isAdminOrOwner() {
+      return isOwner() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email)) &&
+        get(/databases/$(database)/documents/admin_emails/$(request.auth.token.email)).data.role in ['owner', 'admin']
+      );
+    }
+
+    function isStaffEditor() {
+      return isAdminOrOwner() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email)) &&
+        get(/databases/$(database)/documents/admin_emails/$(request.auth.token.email)).data.role == 'editor'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidEmailStr(val) {
+      return val is string &&
+        val.size() >= 5 &&
+        val.size() <= 160 &&
+        val.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidEmailId(emailId) {
+      return isValidEmailStr(emailId);
+    }
+
+    function isSafeMediaMime(mime) {
+      return mime in [
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+        'image/avif',
+        'image/gif',
+        'image/x-icon',
+        'image/vnd.microsoft.icon',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime'
+      ];
+    }
+
+    function isReqStr(data, field, minLen, maxLen) {
+      return (field in data) && data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || (data[field] is number && data[field] >= 0);
+    }
+
+    function isOptBoundedNum(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidFraming(f) {
+      return f is map &&
+        f.keys().hasAll(['fitMode', 'orientation', 'focusX', 'focusY', 'zoom']) &&
+        f.keys().hasOnly(['fitMode', 'orientation', 'focusX', 'focusY', 'zoom']) &&
+        f.fitMode in ['cover', 'contain'] &&
+        f.orientation in ['auto', 'landscape', 'portrait', 'square'] &&
+        f.focusX is number && f.focusX >= 0 && f.focusX <= 100 &&
+        f.focusY is number && f.focusY >= 0 && f.focusY <= 100 &&
+        f.zoom is number && f.zoom >= 0.5 && f.zoom <= 2.5;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['companyName', 'currencyCode', 'currencySymbol']) &&
+        data.keys().hasOnly([
+          'companyName', 'tagline', 'logoMediaId', 'logoUrl', 'logoStoragePath', 'logoFraming',
+          'faviconMediaId', 'faviconUrl', 'faviconStoragePath',
+          'announcementEnabled', 'announcementText', 'announcementLinkText', 'announcementLinkHref',
+          'navLinks', 'heroIntervalMs', 'aboutHeading', 'aboutDescription', 'aboutServicesSummary',
+          'aboutImageMediaId', 'aboutImageUrl', 'aboutImageStoragePath', 'aboutImageAlt', 'aboutImageFraming', 'socialLinks',
+          'contactEmail', 'contactPhone', 'whatsappNumber', 'physicalAddress', 'serviceArea',
+          'footerDescription', 'copyrightText', 'privacyPolicyContent', 'termsContent',
+          'currencyCode', 'currencySymbol', 'seoTitle', 'seoDescription', 'seoKeywords',
+          'ogImageMediaId', 'ogImageUrl', 'ogImageStoragePath', 'googleAnalyticsId', 'googleSearchConsoleCode',
+          'adminNotifyEmail', 'notifyOnNewBooking', 'sendCustomerAckEmail', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'companyName', 1, 100) &&
+        isReqStr(data, 'currencyCode', 2, 10) &&
+        isReqStr(data, 'currencySymbol', 1, 10) &&
+        isOptStr(data, 'logoMediaId', 128) &&
+        isOptStr(data, 'logoUrl', 1500) &&
+        isOptStr(data, 'logoStoragePath', 500) &&
+        isOptStr(data, 'faviconMediaId', 128) &&
+        isOptStr(data, 'faviconUrl', 1500) &&
+        isOptStr(data, 'faviconStoragePath', 500) &&
+        isOptStr(data, 'aboutImageMediaId', 128) &&
+        isOptStr(data, 'aboutImageUrl', 1500) &&
+        isOptStr(data, 'aboutImageStoragePath', 500) &&
+        isOptStr(data, 'ogImageMediaId', 128) &&
+        isOptStr(data, 'ogImageUrl', 1500) &&
+        isOptStr(data, 'ogImageStoragePath', 500) &&
+        isOptStr(data, 'privacyPolicyContent', 15000) &&
+        isOptStr(data, 'termsContent', 15000) &&
+        isOptBool(data, 'announcementEnabled') &&
+        isOptBool(data, 'notifyOnNewBooking') &&
+        isOptBool(data, 'sendCustomerAckEmail') &&
+        (!('logoFraming' in data) || isValidFraming(data.logoFraming)) &&
+        (!('aboutImageFraming' in data) || isValidFraming(data.aboutImageFraming)) &&
+        (!('heroIntervalMs' in data) || (data.heroIntervalMs is number && data.heroIntervalMs >= 2000 && data.heroIntervalMs <= 20000)) &&
+        (!('navLinks' in data) || (data.navLinks is list && data.navLinks.size() <= 12)) &&
+        (!('socialLinks' in data) || (data.socialLinks is list && data.socialLinks.size() <= 10));
+    }
+
+    function isValidHeroSlide(data) {
+      return data.keys().hasAll(['order', 'title', 'subtitle', 'imageUrl', 'active']) &&
+        data.keys().hasOnly(['order', 'title', 'subtitle', 'ctaText', 'ctaHref', 'mediaId', 'imageUrl', 'altText', 'framing', 'active', 'updatedAt']) &&
+        data.order is number && data.order >= 1 && data.order <= 10 &&
+        isReqStr(data, 'title', 1, 120) &&
+        isReqStr(data, 'subtitle', 1, 350) &&
+        isOptStr(data, 'ctaText', 60) &&
+        isOptStr(data, 'ctaHref', 240) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isReqStr(data, 'imageUrl', 1, 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        data.active is bool;
+    }
+
+    function isValidServiceVideo(video) {
+      return video is map &&
+        video.keys().hasAll(['id', 'title', 'url']) &&
+        video.keys().hasOnly(['id', 'title', 'url', 'episodeLabel', 'description', 'published']) &&
+        isReqStr(video, 'id', 1, 64) &&
+        isReqStr(video, 'title', 1, 160) &&
+        isReqStr(video, 'url', 1, 500) &&
+        isOptStr(video, 'episodeLabel', 40) &&
+        isOptStr(video, 'description', 600) &&
+        isOptBool(video, 'published');
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll(['slug', 'title', 'shortSummary', 'published', 'order']) &&
+        data.keys().hasOnly([
+          'slug', 'title', 'shortSummary', 'fullDescription', 'deliverables',
+          'startingPrice', 'mediaId', 'imageUrl', 'altText', 'framing',
+          'youtubeVideos', 'seoTitle', 'seoDescription', 'order', 'published', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'slug', 2, 100) &&
+        data.slug.matches('^[a-z0-9-]+$') &&
+        isReqStr(data, 'title', 2, 120) &&
+        isReqStr(data, 'shortSummary', 2, 350) &&
+        isOptStr(data, 'fullDescription', 6000) &&
+        (!('deliverables' in data) || (data.deliverables is list && data.deliverables.size() <= 20 && (data.deliverables.size() == 0 || data.deliverables[0] is string))) &&
+        isOptBoundedNum(data, 'startingPrice', 0, 1000000000) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isOptStr(data, 'imageUrl', 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        (!('youtubeVideos' in data) || (
+          data.youtubeVideos is list &&
+          data.youtubeVideos.size() <= 24 &&
+          (
+            data.youtubeVideos.size() == 0 ||
+            (isValidServiceVideo(data.youtubeVideos[0]) && isValidServiceVideo(data.youtubeVideos[data.youtubeVideos.size() - 1]))
+          )
+        )) &&
+        isOptStr(data, 'seoTitle', 120) &&
+        isOptStr(data, 'seoDescription', 320) &&
+        data.order is number && data.order >= -100 && data.order <= 1000 &&
+        data.published is bool;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll(['title', 'description', 'originalPrice', 'discountedPrice', 'published']) &&
+        data.keys().hasOnly([
+          'title', 'description', 'originalPrice', 'discountedPrice', 'discountPercent',
+          'expiresAt', 'ctaText', 'mediaId', 'imageUrl', 'altText', 'framing', 'published', 'order', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'title', 2, 140) &&
+        isReqStr(data, 'description', 2, 600) &&
+        data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000000 &&
+        data.discountedPrice is number && data.discountedPrice >= 0 && data.discountedPrice <= 1000000000 &&
+        (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
+        isOptStr(data, 'expiresAt', 40) &&
+        isOptStr(data, 'ctaText', 60) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isOptStr(data, 'imageUrl', 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        data.published is bool &&
+        isOptBoundedNum(data, 'order', -100, 1000);
+    }
+
+    function isValidBookingCreate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'phone', 'service', 'eventDate', 'location', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'fullName', 'email', 'phone', 'service', 'eventDate', 'preferredTime',
+          'location', 'budget', 'details', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'fullName', 2, 120) &&
+        isValidEmailStr(data.email) &&
+        isReqStr(data, 'phone', 5, 40) &&
+        isReqStr(data, 'service', 2, 100) &&
+        isReqStr(data, 'eventDate', 4, 40) &&
+        isOptStr(data, 'preferredTime', 40) &&
+        isReqStr(data, 'location', 2, 200) &&
+        isOptStr(data, 'budget', 80) &&
+        isOptStr(data, 'details', 2000) &&
+        data.status == 'Pending' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidBookingAdminUpdate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'phone', 'service', 'eventDate', 'location', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'fullName', 'email', 'phone', 'service', 'eventDate', 'preferredTime',
+          'location', 'budget', 'details', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'fullName', 2, 120) &&
+        isValidEmailStr(data.email) &&
+        isReqStr(data, 'phone', 5, 40) &&
+        isReqStr(data, 'service', 2, 100) &&
+        isReqStr(data, 'eventDate', 4, 40) &&
+        isOptStr(data, 'preferredTime', 40) &&
+        isReqStr(data, 'location', 2, 200) &&
+        isOptStr(data, 'budget', 80) &&
+        isOptStr(data, 'details', 2000) &&
+        data.status in ['Pending', 'Confirmed', 'Completed', 'Cancelled'] &&
+        isOptStr(data, 'adminNotes', 1000) &&
+        data.createdAt == existing().createdAt &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidTeamMember(data) {
+      return data.keys().hasAll(['name', 'role', 'bio', 'order']) &&
+        data.keys().hasOnly([
+          'name', 'role', 'bio', 'mediaId', 'imageUrl', 'altText', 'framing',
+          'instagramUrl', 'linkedinUrl', 'twitterUrl', 'order', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'name', 2, 120) &&
+        isReqStr(data, 'role', 2, 120) &&
+        isReqStr(data, 'bio', 2, 800) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isOptStr(data, 'imageUrl', 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        isOptStr(data, 'instagramUrl', 300) &&
+        isOptStr(data, 'linkedinUrl', 300) &&
+        isOptStr(data, 'twitterUrl', 300) &&
+        data.order is number && data.order >= -100 && data.order <= 1000;
+    }
+
+    function isValidGalleryItem(data) {
+      return data.keys().hasAll(['title', 'category', 'mediaType', 'imageUrl', 'order']) &&
+        data.keys().hasOnly([
+          'title', 'category', 'caption', 'mediaType', 'mediaId',
+          'imageUrl', 'thumbnailUrl', 'altText', 'framing', 'featured', 'published', 'order', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'title', 1, 140) &&
+        isReqStr(data, 'category', 1, 80) &&
+        isOptStr(data, 'caption', 400) &&
+        data.mediaType in ['image', 'video'] &&
+        isOptStr(data, 'mediaId', 128) &&
+        isReqStr(data, 'imageUrl', 1, 1500) &&
+        isOptStr(data, 'thumbnailUrl', 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        isOptBool(data, 'featured') &&
+        isOptBool(data, 'published') &&
+        data.order is number && data.order >= -100 && data.order <= 1000;
+    }
+
+    function isValidTestimonial(data) {
+      return data.keys().hasAll(['clientName', 'quote', 'published', 'order']) &&
+        data.keys().hasOnly([
+          'clientName', 'role', 'organization', 'quote', 'outcome',
+          'mediaId', 'imageUrl', 'published', 'order', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'clientName', 2, 120) &&
+        isOptStr(data, 'role', 120) &&
+        isOptStr(data, 'organization', 140) &&
+        isReqStr(data, 'quote', 5, 1000) &&
+        isOptStr(data, 'outcome', 200) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isOptStr(data, 'imageUrl', 1500) &&
+        data.published is bool &&
+        data.order is number && data.order >= -100 && data.order <= 1000;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['filename', 'url', 'mediaType', 'category']) &&
+        data.keys().hasOnly([
+          'filename', 'url', 'storagePath', 'thumbnailUrl', 'thumbnailStoragePath',
+          'mimeType', 'mediaType', 'sizeBytes', 'width', 'height', 'durationSec',
+          'storageProvider', 'category', 'altText', 'framing', 'usedIn', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'filename', 1, 255) &&
+        isReqStr(data, 'url', 1, 1500) &&
+        isOptStr(data, 'storagePath', 500) &&
+        isOptStr(data, 'thumbnailUrl', 1500) &&
+        isOptStr(data, 'thumbnailStoragePath', 500) &&
+        (!('mimeType' in data) || data.mimeType == '' || isSafeMediaMime(data.mimeType)) &&
+        data.mediaType in ['image', 'video'] &&
+        isOptNum(data, 'sizeBytes') &&
+        isOptBoundedNum(data, 'width', 0, 20000) &&
+        isOptBoundedNum(data, 'height', 0, 20000) &&
+        isOptBoundedNum(data, 'durationSec', 0, 86400) &&
+        (!('storageProvider' in data) || data.storageProvider in ['hostinger-storage', 'cloudflare-r2', 'firebase-storage', 'firestore-blob', 'static']) &&
+        isReqStr(data, 'category', 1, 80) &&
+        isOptStr(data, 'altText', 240) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        (!('usedIn' in data) || (data.usedIn is list && data.usedIn.size() <= 30 && (data.usedIn.size() == 0 || data.usedIn[0] is string)));
+    }
+
+    function isValidMediaBlob(data) {
+      return data.keys().hasAll(['filename', 'mimeType', 'mediaType', 'sizeBytes', 'chunkCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['filename', 'mimeType', 'mediaType', 'sizeBytes', 'chunkCount', 'category', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'filename', 1, 255) &&
+        isSafeMediaMime(data.mimeType) &&
+        data.mediaType in ['image', 'video'] &&
+        data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 104857600 &&
+        data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 250 &&
+        isOptStr(data, 'category', 80) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidMediaBlobChunk(data) {
+      return data.keys().hasAll(['index', 'b64']) &&
+        data.keys().hasOnly(['index', 'b64']) &&
+        data.index is number && data.index >= 0 && data.index < 250 &&
+        isReqStr(data, 'b64', 1, 700000);
+    }
+
+    function isValidContactCreate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
+        isReqStr(data, 'fullName', 2, 120) &&
+        isValidEmailStr(data.email) &&
+        isOptStr(data, 'phone', 40) &&
+        isReqStr(data, 'subject', 2, 160) &&
+        isReqStr(data, 'message', 5, 3000) &&
+        data.status == 'Unread' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidContactAdminUpdate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
+        data.fullName == existing().fullName &&
+        data.email == existing().email &&
+        isOptStr(data, 'phone', 40) &&
+        (!('phone' in existing()) || data.phone == existing().phone) &&
+        data.subject == existing().subject &&
+        data.message == existing().message &&
+        data.status in ['Unread', 'Read', 'Replied'] &&
+        data.createdAt == existing().createdAt;
+    }
+
+    function isValidNewsletterCreate(data) {
+      return data.keys().hasAll(['email', 'consent', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'name', 'consent', 'source', 'createdAt']) &&
+        isValidEmailStr(data.email) &&
+        isOptStr(data, 'name', 120) &&
+        data.consent == true &&
+        isOptStr(data, 'source', 80) &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'addedBy', 'addedAt']) &&
+        data.keys().hasOnly(['email', 'name', 'role', 'addedBy', 'addedAt']) &&
+        isValidEmailStr(data.email) &&
+        isOptStr(data, 'name', 120) &&
+        data.role in ['owner', 'admin', 'editor'] &&
+        isValidEmailStr(data.addedBy) &&
+        data.addedAt == request.time;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'category', 'shortDescription', 'price', 'inStock', 'published', 'order']) &&
+        data.keys().hasOnly([
+          'name', 'category', 'shortDescription', 'specs', 'price', 'compareAtPrice',
+          'inStock', 'stockQuantity', 'mediaId', 'imageUrl', 'altText', 'framing',
+          'published', 'order', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'name', 2, 140) &&
+        isReqStr(data, 'category', 2, 80) &&
+        isReqStr(data, 'shortDescription', 2, 400) &&
+        (!('specs' in data) || (data.specs is list && data.specs.size() <= 12 && (data.specs.size() == 0 || data.specs[0] is string))) &&
+        data.price is number && data.price >= 0 && data.price <= 1000000000 &&
+        isOptBoundedNum(data, 'compareAtPrice', 0, 1000000000) &&
+        data.inStock is bool &&
+        isOptBoundedNum(data, 'stockQuantity', 0, 100000) &&
+        isOptStr(data, 'mediaId', 128) &&
+        isOptStr(data, 'imageUrl', 1500) &&
+        isOptStr(data, 'altText', 200) &&
+        (!('framing' in data) || isValidFraming(data.framing)) &&
+        data.published is bool &&
+        data.order is number && data.order >= -100 && data.order <= 1000;
+    }
+
+    function isValidOrderLineItem(item) {
+      return item is map &&
+        item.keys().hasAll(['productId', 'name', 'unitPrice', 'quantity']) &&
+        item.keys().hasOnly(['productId', 'name', 'unitPrice', 'quantity']) &&
+        isReqStr(item, 'productId', 1, 128) &&
+        isReqStr(item, 'name', 1, 140) &&
+        item.unitPrice is number && item.unitPrice >= 0 && item.unitPrice <= 1000000000 &&
+        item.quantity is number && item.quantity >= 1 && item.quantity <= 100;
+    }
+
+    function isValidProductOrderCreate(data) {
+      return data.keys().hasAll(['customerName', 'email', 'phone', 'fulfillmentMethod', 'items', 'totalAmount', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'customerName', 'email', 'phone', 'fulfillmentMethod', 'deliveryAddress',
+          'notes', 'items', 'totalAmount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'customerName', 2, 120) &&
+        isValidEmailStr(data.email) &&
+        isReqStr(data, 'phone', 5, 40) &&
+        data.fulfillmentMethod in ['Studio Pickup', 'Delivery'] &&
+        isOptStr(data, 'deliveryAddress', 300) &&
+        isOptStr(data, 'notes', 1000) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 25 &&
+        isValidOrderLineItem(data.items[0]) &&
+        isValidOrderLineItem(data.items[data.items.size() - 1]) &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000 &&
+        data.status == 'Pending' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidProductOrderAdminUpdate(data) {
+      return data.keys().hasAll(['customerName', 'email', 'phone', 'fulfillmentMethod', 'items', 'totalAmount', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'customerName', 'email', 'phone', 'fulfillmentMethod', 'deliveryAddress',
+          'notes', 'items', 'totalAmount', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'customerName', 2, 120) &&
+        isValidEmailStr(data.email) &&
+        isReqStr(data, 'phone', 5, 40) &&
+        data.fulfillmentMethod in ['Studio Pickup', 'Delivery'] &&
+        isOptStr(data, 'deliveryAddress', 300) &&
+        isOptStr(data, 'notes', 1000) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 25 &&
+        isValidOrderLineItem(data.items[0]) &&
+        isValidOrderLineItem(data.items[data.items.size() - 1]) &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000 &&
+        data.status in ['Pending', 'Confirmed', 'Ready', 'Completed', 'Cancelled'] &&
+        isOptStr(data, 'adminNotes', 1000) &&
+        data.createdAt == existing().createdAt &&
+        data.updatedAt == request.time;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create, update: if isValidId(settingId) && isStaffEditor() && isValidSiteSettings(incoming());
+      allow delete: if isValidId(settingId) && isOwner();
+    }
+
+    match /hero_slides/{slideId} {
+      allow get: if isValidId(slideId);
+      allow list: if true;
+      allow create, update: if isValidId(slideId) && isStaffEditor() && isValidHeroSlide(incoming());
+      allow delete: if isValidId(slideId) && isAdminOrOwner();
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create, update: if isValidId(serviceId) && isStaffEditor() && isValidService(incoming());
+      allow delete: if isValidId(serviceId) && isAdminOrOwner();
+    }
+
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+      allow create, update: if isValidId(offerId) && isStaffEditor() && isValidOffer(incoming());
+      allow delete: if isValidId(offerId) && isAdminOrOwner();
+    }
+
+    match /team_members/{memberId} {
+      allow get: if isValidId(memberId);
+      allow list: if true;
+      allow create, update: if isValidId(memberId) && isStaffEditor() && isValidTeamMember(incoming());
+      allow delete: if isValidId(memberId) && isAdminOrOwner();
+    }
+
+    match /gallery_items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create, update: if isValidId(itemId) && isStaffEditor() && isValidGalleryItem(incoming());
+      allow delete: if isValidId(itemId) && isAdminOrOwner();
+    }
+
+    match /testimonials/{testimonialId} {
+      allow get: if isValidId(testimonialId);
+      allow list: if true;
+      allow create, update: if isValidId(testimonialId) && isStaffEditor() && isValidTestimonial(incoming());
+      allow delete: if isValidId(testimonialId) && isAdminOrOwner();
+    }
+
+    match /media_assets/{assetId} {
+      allow get: if isValidId(assetId);
+      allow list: if true;
+      allow create, update: if isValidId(assetId) && isStaffEditor() && isValidMediaAsset(incoming());
+      allow delete: if isValidId(assetId) && isAdminOrOwner();
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isAdminOrOwner();
+      allow list: if isAdminOrOwner();
+      allow create: if isValidId(bookingId) && isValidBookingCreate(incoming());
+      allow update: if isValidId(bookingId) && isAdminOrOwner() && isValidBookingAdminUpdate(incoming());
+      allow delete: if isValidId(bookingId) && isAdminOrOwner();
+    }
+
+    match /contact_messages/{messageId} {
+      allow get: if isValidId(messageId) && isAdminOrOwner();
+      allow list: if isAdminOrOwner();
+      allow create: if isValidId(messageId) && isValidContactCreate(incoming());
+      allow update: if isValidId(messageId) && isAdminOrOwner() && isValidContactAdminUpdate(incoming());
+      allow delete: if isValidId(messageId) && isAdminOrOwner();
+    }
+
+    match /newsletter_subscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && isAdminOrOwner();
+      allow list: if isAdminOrOwner();
+      allow create: if isValidId(subscriberId) && isValidNewsletterCreate(incoming());
+      allow update: if false;
+      allow delete: if isValidId(subscriberId) && isAdminOrOwner();
+    }
+
+    match /admin_emails/{emailId} {
+      allow get: if isValidEmailId(emailId) && isVerified() && (request.auth.token.email == emailId || isAdminOrOwner());
+      allow list: if isAdminOrOwner();
+      allow create, update: if isValidEmailId(emailId) && isAdminOrOwner() && isValidAdminUser(incoming()) && incoming().email == emailId;
+      allow delete: if isValidEmailId(emailId) && isAdminOrOwner() && !(emailId in ['gakweve2016@gmail.com', 'ublaise775@gmail.com']) && emailId != request.auth.token.email;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if isValidId(productId) && isStaffEditor() && isValidProduct(incoming());
+      allow delete: if isValidId(productId) && isAdminOrOwner();
+    }
+
+    match /product_orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdminOrOwner();
+      allow list: if isAdminOrOwner();
+      allow create: if isValidId(orderId) && isValidProductOrderCreate(incoming());
+      allow update: if isValidId(orderId) && isAdminOrOwner() && isValidProductOrderAdminUpdate(incoming());
+      allow delete: if isValidId(orderId) && isAdminOrOwner();
+    }
+
+    match /media_blobs/{blobId} {
+      allow get: if isValidId(blobId);
+      allow list: if isAdminOrOwner();
+      allow create: if isValidId(blobId) && isStaffEditor() && isValidMediaBlob(incoming());
+      allow update: if false;
+      allow delete: if isValidId(blobId) && isAdminOrOwner();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(blobId) && isValidId(chunkId);
+        allow list: if isAdminOrOwner();
+        allow create: if isValidId(blobId) && isValidId(chunkId) && isStaffEditor() && isValidMediaBlobChunk(incoming()) && exists(/databases/$(database)/documents/media_blobs/$(blobId));
+        allow update: if false;
+        allow delete: if isValidId(blobId) && isValidId(chunkId) && isAdminOrOwner();
+      }
+    }
+  }
+}

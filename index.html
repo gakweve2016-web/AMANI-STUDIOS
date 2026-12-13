@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Amani Studio — Creative Media &amp; Event Production</title>
+    <meta
+      name="description"
+      content="Amani Studio delivers commercial photography, cinematic videography, livestreaming, podcast production, conference sound systems, and live event media coverage."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Amani Studio — Creative Media &amp; Event Production" />
+    <meta
+      property="og:description"
+      content="Amani Studio delivers commercial photography, cinematic videography, livestreaming, podcast production, conference sound systems, and live event media coverage."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+    <!--SSR_META-->
+    <!--SSR_JSONLD-->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('amani_studio_theme');
+          var dark =
+            stored === 'dark' ||
+            (!stored &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.setAttribute('data-theme', 'dark');
+          } else {
+            document.documentElement.setAttribute('data-theme', 'light');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[var(--studio-canvas)] text-[var(--studio-ink)] antialiased selection:bg-[#B45309] selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
