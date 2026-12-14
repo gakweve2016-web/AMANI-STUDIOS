@@ -56,7 +56,15 @@ export async function postProtectedFormJson<TResponse = unknown>(
     token = await obtainFormToken(true);
   }
 
+  const ensureDwellWindow = async () => {
+    const elapsed = Date.now() - cachedIssuedAt;
+    if (cachedIssuedAt > 0 && elapsed < 700) {
+      await new Promise((resolve) => setTimeout(resolve, 700 - elapsed));
+    }
+  };
+
   const sendRequest = async (tok: string | null) => {
+    await ensureDwellWindow();
     const response = await fetch(endpoint, {
       method: 'POST',
       credentials: 'same-origin',
@@ -75,7 +83,7 @@ export async function postProtectedFormJson<TResponse = unknown>(
 
   let attempt = await sendRequest(token);
 
-  // Single-use nonce may have expired or been consumed; refresh once transparently
+  // Single-use nonce may have expired, been consumed, or predated a server restart; refresh and wait dwell window before retrying
   if (attempt.response.status === 403) {
     clearFormToken();
     const freshToken = await obtainFormToken(true);

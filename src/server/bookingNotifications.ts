@@ -251,6 +251,7 @@ export async function dispatchBookingNotificationEmails(params: {
   sendEmail?: (payload: EmailPayload) => Promise<EmailSendResult>;
   getProviderStatus?: () => EmailProviderStatus;
   logger?: {
+    info?: (message: string, meta?: Record<string, unknown>) => void;
     warn: (message: string, meta?: Record<string, unknown>) => void;
     error: (message: string, meta?: Record<string, unknown>) => void;
   };
@@ -290,6 +291,8 @@ export async function dispatchBookingNotificationEmails(params: {
 
   let customerDelivered = false;
   let businessDelivered = false;
+  let customerMessageId: string | undefined;
+  let businessMessageId: string | undefined;
   let lastError: string | undefined;
 
   // 1. Customer Confirmation Email (preserved branding, details, Pending status)
@@ -302,6 +305,7 @@ export async function dispatchBookingNotificationEmails(params: {
     try {
       const custRes = await sendEmail(customerPayload);
       customerDelivered = custRes.delivered;
+      customerMessageId = custRes.messageId;
       if (!custRes.delivered) {
         const reason = custRes.reason || 'Customer confirmation email failed.';
         lastError = reason;
@@ -331,6 +335,7 @@ export async function dispatchBookingNotificationEmails(params: {
   try {
     const businessRes = await sendEmail(businessPayload);
     businessDelivered = businessRes.delivered;
+    businessMessageId = businessRes.messageId;
     if (!businessRes.delivered) {
       const reason = businessRes.reason || 'Business booking notification email failed.';
       lastError = reason;
@@ -349,6 +354,15 @@ export async function dispatchBookingNotificationEmails(params: {
       reason,
     });
   }
+
+  logger.info?.('[booking-email] Dispatch completed', {
+    bookingId: booking.bookingId,
+    businessRecipient: BUSINESS_BOOKING_NOTIFICATION_EMAIL,
+    customerDelivered,
+    businessDelivered,
+    ...(customerMessageId ? { customerMessageId } : {}),
+    ...(businessMessageId ? { businessMessageId } : {}),
+  });
 
   return {
     configured: true,

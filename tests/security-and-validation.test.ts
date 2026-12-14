@@ -755,4 +755,25 @@ test('Booking email delivery failure logs safely without throwing or blocking th
   assert.ok(bookingSectionSrc.includes('submittingRef.current'));
   assert.ok(bookingSectionSrc.includes("addDoc(collection(db, 'bookings')"));
   assert.ok(bookingSectionSrc.includes('bookingId: createdDocId'));
+
+  // Verify quoted SMTP env vars pasted into hosting UI are normalized cleanly
+  const quotedCfg = getSmtpConfigFromEnv({
+    EMAIL_PROVIDER: '"hostinger"',
+    SMTP_HOST: '"smtp.hostinger.com"',
+    SMTP_PORT: '"465"',
+    SMTP_USER: '"bookings@amanistudios.live"',
+    SMTP_PASS: '"super-secret-mailbox-pass"',
+    EMAIL_FROM: '"Amani Studio <bookings@amanistudios.live>"',
+  } as NodeJS.ProcessEnv);
+  assert.equal(quotedCfg.configured, true);
+  assert.equal(quotedCfg.smtpUser, 'bookings@amanistudios.live');
+  assert.equal(quotedCfg.fromAddress, 'Amani Studio <bookings@amanistudios.live>');
+  assert.equal(quotedCfg.smtpPass, 'super-secret-mailbox-pass');
+
+  // Verify formToken retry respects server MIN_FORM_DWELL_MS
+  const formTokenSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'formToken.ts'),
+    'utf8'
+  );
+  assert.ok(formTokenSrc.includes('ensureDwellWindow'));
 });

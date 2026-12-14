@@ -561,7 +561,27 @@ async function startServer() {
     if (sourceUrl) {
       try {
         const parsed = new URL(sourceUrl);
-        if (!isAllowedHostname(parsed.hostname)) {
+        const reqHostHeader =
+          (typeof req.headers['x-forwarded-host'] === 'string'
+            ? req.headers['x-forwarded-host'].split(',')[0].trim()
+            : '') ||
+          req.get('host') ||
+          '';
+        const reqHostname = reqHostHeader.split(':')[0].toLowerCase();
+        const appUrlHost =
+          process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+            ? new URL(process.env.APP_URL).hostname.toLowerCase()
+            : '';
+        const sourceHost = parsed.hostname.toLowerCase();
+        if (
+          !isAllowedHostname(sourceHost) &&
+          (!reqHostname || sourceHost !== reqHostname) &&
+          (!appUrlHost || sourceHost !== appUrlHost)
+        ) {
+          console.warn('[form-token] Cross-origin submission rejected', {
+            path: req.path,
+            sourceHost,
+          });
           return res.status(403).json({ error: 'Cross-origin form submission is not permitted.' });
         }
       } catch {

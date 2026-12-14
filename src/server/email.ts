@@ -21,6 +21,7 @@ export interface EmailSendResult {
   delivered: boolean;
   configured: boolean;
   provider: ResolvedEmailProvider;
+  messageId?: string;
   reason?: string;
 }
 
@@ -47,19 +48,31 @@ interface ResolvedSmtpConfig {
   reason?: string;
 }
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getSmtpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ResolvedSmtpConfig {
-  const explicitProvider = (env.EMAIL_PROVIDER || 'hostinger').trim().toLowerCase();
-  const smtpHost = (env.SMTP_HOST || DEFAULT_SMTP_HOST).trim();
-  const parsedPort = Number(env.SMTP_PORT || DEFAULT_SMTP_PORT);
+  const explicitProvider = stripWrappingQuotes(env.EMAIL_PROVIDER || 'hostinger').toLowerCase();
+  const smtpHost = stripWrappingQuotes(env.SMTP_HOST || DEFAULT_SMTP_HOST);
+  const parsedPort = Number(stripWrappingQuotes(env.SMTP_PORT || String(DEFAULT_SMTP_PORT)));
   const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : DEFAULT_SMTP_PORT;
   const rawSecure = env.SMTP_SECURE;
   const smtpSecure =
     typeof rawSecure === 'string' && rawSecure.trim() !== ''
-      ? rawSecure.trim().toLowerCase() === 'true'
+      ? stripWrappingQuotes(rawSecure).toLowerCase() === 'true'
       : smtpPort === 465;
-  const smtpUser = (env.SMTP_USER || DEFAULT_SMTP_USER).trim();
-  const smtpPass = (env.SMTP_PASS || '').trim();
-  const fromAddress = (env.EMAIL_FROM || DEFAULT_EMAIL_FROM).trim();
+  const smtpUser = stripWrappingQuotes(env.SMTP_USER || DEFAULT_SMTP_USER);
+  const smtpPass = stripWrappingQuotes(env.SMTP_PASS || '');
+  const fromAddress = stripWrappingQuotes(env.EMAIL_FROM || DEFAULT_EMAIL_FROM);
 
   if (explicitProvider !== 'hostinger' && explicitProvider !== 'smtp') {
     return {
@@ -268,10 +281,10 @@ export async function sendTransactionalEmail(payload: EmailPayload): Promise<Ema
   const safeSubject = sanitizeHeaderValue(payload.subject || 'Amani Studio Notification', 180);
   const safeFrom = sanitizeHeaderValue(cfg.fromAddress, 180);
 
-  try {
-    const transporter = createSmtpTransporter(cfg);
+  const transporter = createSmtpTransporter(cfg);
 
-    await transporter.sendMail({
+  try {
+    const info = await transporter.sendMail({
       from: safeFrom,
       to: recipient,
       replyTo: validReplyTo,
@@ -280,10 +293,24 @@ export async function sendTransactionalEmail(payload: EmailPayload): Promise<Ema
       html: payload.html,
     });
 
+    const acceptedList = Array.isArray(info.accepted) ? info.accepted.map(String) : [];
+    const rejectedList = Array.isArray(info.rejected) ? info.rejected.map(String) : [];
+
+    if (rejectedList.length > 0 && acceptedList.length === 0) {
+      return {
+        delivered: false,
+        configured: true,
+        provider: cfg.provider,
+        messageId: info.messageId,
+        reason: `SMTP server rejected recipient (${rejectedList.join(', ')}).`,
+      };
+    }
+
     return {
       delivered: true,
       configured: true,
       provider: cfg.provider,
+      messageId: info.messageId,
     };
   } catch (error) {
     return {
@@ -292,5 +319,11 @@ export async function sendTransactionalEmail(payload: EmailPayload): Promise<Ema
       provider: cfg.provider,
       reason: sanitizeSmtpError(error, cfg.smtpPass),
     };
+  } finally {
+    try {
+      transporter.close();
+    } catch {
+      // Ignore transport cleanup errors
+    }
   }
 }
