@@ -134,9 +134,13 @@ export function BookingSection() {
 
       let emailSent = false;
       try {
-        const notifyRes = await postProtectedFormJson<{ customerDelivered?: boolean }>(
+        const notifyRes = await postProtectedFormJson<{
+          customerDelivered?: boolean;
+          businessDelivered?: boolean;
+        }>(
           '/api/notify/booking',
           {
+            bookingId: createdDocId,
             fullName: cleanName,
             email: cleanEmail,
             phone: cleanPhone,

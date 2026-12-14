@@ -45,7 +45,13 @@ import {
   saveHostingerUploadedImage,
   validateHostingerImageMagicBytes,
 } from '../src/server/hostingerMedia.ts';
-import { getSmtpConfigFromEnv, sanitizeSmtpError } from '../src/server/email.ts';
+import { getSmtpConfigFromEnv, sanitizeSmtpError, type EmailPayload } from '../src/server/email.ts';
+import {
+  BUSINESS_BOOKING_NOTIFICATION_EMAIL,
+  dispatchBookingNotificationEmails,
+  validateAndNormalizeBookingPayload,
+} from '../src/server/bookingNotifications.ts';
+import { DEFAULT_SITE_SETTINGS as SITE_DEFAULTS } from '../src/lib/seedData.ts';
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -578,4 +584,175 @@ test('Hostinger SMTP configuration defaults, validation, and secret redaction be
   assert.ok(redacted.includes('[REDACTED]'));
 });
 
+test('Booking notification sends two separate emails: preserved customer confirmation and fixed bookings@amanistudios.live alert', async () => {
+  const sentEmails: EmailPayload[] = [];
+  const loggedErrors: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
 
+  // Attempt to tamper with recipient and status in payload; server must ignore them
+  const normalized = validateAndNormalizeBookingPayload({
+    bookingId: 'bk_9876543210xyz',
+    fullName: 'Aline Uwase <script>alert(1)</script>',
+    email: 'aline@example.com',
+    phone: '+250788123456',
+    service: 'Photography',
+    eventDate: '2026-12-28',
+    preferredTime: '14:30',
+    location: 'Kigali Convention Centre',
+    budget: '500,000 RWF',
+    details: 'Corporate keynote coverage & VIP portraits',
+    status: 'Confirmed',
+    to: 'attacker@evil.com',
+    adminNotifyEmail: 'attacker@evil.com',
+    businessEmail: 'attacker@evil.com',
+  });
+
+  assert.ok(normalized);
+  assert.equal(normalized.bookingId, 'bk_9876543210xyz');
+  assert.equal(normalized.status, 'Pending');
+
+  const result = await dispatchBookingNotificationEmails({
+    booking: normalized,
+    settings: {
+      ...SITE_DEFAULTS,
+      companyName: 'Amani Studio',
+      contactEmail: 'hello@amanistudios.live',
+      sendCustomerAckEmail: true,
+    },
+    adminDashboardUrl: 'https://amanistudios.live/admin',
+    submittedAt: new Date('2026-12-14T16:15:00.000Z'),
+    getProviderStatus: () => ({
+      configured: true,
+      provider: 'hostinger',
+      fromAddress: 'Amani Studio <bookings@amanistudios.live>',
+      smtpHost: 'smtp.hostinger.com',
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: 'bookings@amanistudios.live',
+      hasPassword: true,
+    }),
+    sendEmail: async (payload) => {
+      sentEmails.push(payload);
+      return { delivered: true, configured: true, provider: 'hostinger' };
+    },
+    logger: {
+      warn: () => undefined,
+      error: (msg, meta) => loggedErrors.push({ msg, meta }),
+    },
+  });
+
+  assert.equal(result.configured, true);
+  assert.equal(result.customerDelivered, true);
+  assert.equal(result.businessDelivered, true);
+  assert.equal(result.adminDelivered, true);
+  assert.equal(result.businessRecipient, BUSINESS_BOOKING_NOTIFICATION_EMAIL);
+  assert.equal(loggedErrors.length, 0);
+  assert.equal(sentEmails.length, 2);
+
+  // 1. Customer confirmation email (preserved branding, Pending status, customer recipient)
+  const customerMail = sentEmails[0];
+  assert.equal(customerMail.to, 'aline@example.com');
+  assert.equal(customerMail.replyTo, 'hello@amanistudios.live');
+  assert.equal(customerMail.subject, 'Amani Studio — We Received Your Booking Request');
+  assert.ok(customerMail.text.includes('Pending'));
+  assert.ok(customerMail.html.includes('Booking Request Received'));
+  assert.ok(customerMail.html.includes('<strong>Pending</strong>'));
+  assert.equal(customerMail.html.includes('<script>'), false);
+
+  // 2. Business notification email (fixed to bookings@amanistudios.live, full booking details + admin link)
+  const businessMail = sentEmails[1];
+  assert.equal(businessMail.to, 'bookings@amanistudios.live');
+  assert.equal(businessMail.replyTo, 'aline@example.com');
+  assert.ok(businessMail.subject.includes('New Booking Request: Photography'));
+  for (const expectedText of [
+    'bk_9876543210xyz',
+    'Pending',
+    '2026-12-14T16:15:00.000Z',
+    'aline@example.com',
+    '+250788123456',
+    'Photography',
+    '2026-12-28',
+    '14:30',
+    'Kigali Convention Centre',
+    '500,000 RWF',
+    'Corporate keynote coverage & VIP portraits',
+    'https://amanistudios.live/admin',
+  ]) {
+    assert.ok(businessMail.text.includes(expectedText), `Missing "${expectedText}" in business text email`);
+  }
+  assert.ok(businessMail.html.includes('bk_9876543210xyz'));
+  assert.ok(businessMail.html.includes('https://amanistudios.live/admin'));
+  assert.ok(businessMail.html.includes('Review Booking in Admin Dashboard'));
+  assert.equal(businessMail.html.includes('<script>'), false);
+  assert.ok(businessMail.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('Booking email delivery failure logs safely without throwing or blocking the other email or booking', async () => {
+  const loggedErrors: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+  const attemptedRecipients: string[] = [];
+
+  const booking = validateAndNormalizeBookingPayload({
+    bookingId: 'bk_failover_01',
+    fullName: 'Jean Claude',
+    email: 'jean@example.com',
+    phone: '+250788000111',
+    service: 'Videography',
+    eventDate: '2026-12-30',
+    location: 'Amani Studio',
+  });
+  assert.ok(booking);
+
+  const result = await dispatchBookingNotificationEmails({
+    booking,
+    settings: {
+      ...SITE_DEFAULTS,
+      sendCustomerAckEmail: true,
+    },
+    adminDashboardUrl: 'javascript:alert(1)',
+    getProviderStatus: () => ({
+      configured: true,
+      provider: 'hostinger',
+      fromAddress: 'Amani Studio <bookings@amanistudios.live>',
+      smtpHost: 'smtp.hostinger.com',
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: 'bookings@amanistudios.live',
+      hasPassword: true,
+    }),
+    sendEmail: async (payload) => {
+      attemptedRecipients.push(payload.to);
+      if (payload.to === 'jean@example.com') {
+        return {
+          delivered: false,
+          configured: true,
+          provider: 'hostinger',
+          reason: 'Temporary customer mailbox bounce',
+        };
+      }
+      assert.equal(payload.html.includes('javascript:'), false);
+      assert.ok(payload.html.includes('https://amanistudios.live/admin'));
+      return { delivered: true, configured: true, provider: 'hostinger' };
+    },
+    logger: {
+      warn: () => undefined,
+      error: (msg, meta) => loggedErrors.push({ msg, meta }),
+    },
+  });
+
+  // Business email still succeeds even when customer email fails
+  assert.deepEqual(attemptedRecipients, ['jean@example.com', 'bookings@amanistudios.live']);
+  assert.equal(result.customerDelivered, false);
+  assert.equal(result.businessDelivered, true);
+  assert.equal(loggedErrors.length, 1);
+  assert.equal(loggedErrors[0].meta?.bookingId, 'bk_failover_01');
+  assert.equal(loggedErrors[0].meta?.reason, 'Temporary customer mailbox bounce');
+
+  // Verify BookingSection persists to Firestore first, passes bookingId, and guards against duplicate submits
+  const rootDir = path.resolve(import.meta.dirname, '..');
+  const bookingSectionSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'public', 'BookingSection.tsx'),
+    'utf8'
+  );
+  assert.ok(bookingSectionSrc.includes('submittingRef.current'));
+  assert.ok(bookingSectionSrc.includes("addDoc(collection(db, 'bookings')"));
+  assert.ok(bookingSectionSrc.includes('bookingId: createdDocId'));
+});

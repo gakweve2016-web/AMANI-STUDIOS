@@ -20,6 +20,10 @@ import {
   wrapEmailTemplate,
 } from './src/server/email';
 import {
+  dispatchBookingNotificationEmails,
+  validateAndNormalizeBookingPayload,
+} from './src/server/bookingNotifications';
+import {
   deleteHostingerUploadedImage,
   getHostingerMediaConfig,
   getHostingerStorageStatus,
@@ -823,109 +827,20 @@ async function startServer() {
 
   // --- Public Form Notification Endpoints (Rate-limited + Signed Form Token + Cooldown + Validated) ---
   app.post('/api/notify/booking', publicFormLimiter, requireValidFormToken, recipientEmailCooldown, async (req, res) => {
-    const body = req.body || {};
-
-    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
-    const email = typeof body.email === 'string' ? body.email.trim() : '';
-    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
-    const service = typeof body.service === 'string' ? body.service.trim() : '';
-    const eventDate = typeof body.eventDate === 'string' ? body.eventDate.trim() : '';
-    const preferredTime = typeof body.preferredTime === 'string' ? body.preferredTime.trim() : '';
-    const location = typeof body.location === 'string' ? body.location.trim() : '';
-    const budget = typeof body.budget === 'string' ? body.budget.trim() : '';
-    const details = typeof body.details === 'string' ? body.details.trim() : '';
-
-    if (
-      fullName.length < FIELD_LIMITS.fullNameMin ||
-      fullName.length > FIELD_LIMITS.fullNameMax ||
-      !isValidEmail(email) ||
-      phone.length < FIELD_LIMITS.phoneMin ||
-      service.length < FIELD_LIMITS.serviceMin ||
-      !eventDate ||
-      location.length < FIELD_LIMITS.locationMin
-    ) {
+    const booking = validateAndNormalizeBookingPayload(req.body);
+    if (!booking) {
       return res.status(400).json({ error: 'Invalid booking notification payload.' });
     }
 
     const { settings } = await getPublicCmsForSeo();
-    const company = settings.companyName || 'Amani Studio';
-    const status = getEmailProviderStatus();
-    const businessEmail = status.smtpUser || BUSINESS_EMAIL_FALLBACK;
-    const replyToEmail = isValidEmail(settings.contactEmail) ? settings.contactEmail : businessEmail;
-
-    if (!status.configured) {
-      return res.json({
-        configured: false,
-        adminDelivered: false,
-        customerDelivered: false,
-        reason: status.reason,
-      });
-    }
-
-    let adminDelivered = false;
-    let customerDelivered = false;
-    let lastError: string | undefined;
-
-    const adminRecipient = isValidEmail(settings.adminNotifyEmail)
-      ? settings.adminNotifyEmail.trim()
-      : OWNER_EMAIL;
-
-    if (settings.notifyOnNewBooking !== false) {
-      const adminRes = await sendTransactionalEmail({
-        to: adminRecipient,
-        replyTo: email,
-        subject: `${company} — New Booking Request: ${service} (${fullName})`,
-        text: `New Booking Request (Pending Approval)\nClient: ${fullName}\nEmail: ${email}\nPhone: ${phone}\nService: ${service}\nDate: ${eventDate} ${preferredTime}\nLocation: ${location}\nBudget: ${budget || 'Not specified'}\nDetails: ${details || 'None'}`,
-        html: wrapEmailTemplate(
-          'New Booking Request (Pending)',
-          `<p>A new production booking request has been submitted through the ${escapeHtml(company)} website.</p>
-           <table style="width:100%;border-collapse:collapse;font-size:14px;border:1px solid #E4E0D8;">
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Client</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;font-weight:600;">${escapeHtml(fullName)}</td></tr>
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Email</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;">${escapeHtml(email)}</td></tr>
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Phone</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;">${escapeHtml(phone)}</td></tr>
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Service</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;">${escapeHtml(service)}</td></tr>
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Date &amp; Time</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;">${escapeHtml(eventDate)} ${escapeHtml(preferredTime)}</td></tr>
-             <tr><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;color:#78716C;">Location</td><td style="padding:8px 12px;border-bottom:1px solid #E4E0D8;">${escapeHtml(location)}</td></tr>
-             <tr><td style="padding:8px 12px;color:#78716C;">Budget</td><td style="padding:8px 12px;">${escapeHtml(budget || 'Not specified')}</td></tr>
-           </table>
-           <p style="margin-top:16px;"><strong>Project Details:</strong><br/>${escapeHtml(details || 'None provided')}</p>`,
-          company,
-          replyToEmail
-        ),
-      });
-      adminDelivered = adminRes.delivered;
-      if (!adminRes.delivered && adminRes.reason) {
-        lastError = adminRes.reason;
-      }
-    }
-
-    if (settings.sendCustomerAckEmail !== false) {
-      const custRes = await sendTransactionalEmail({
-        to: email,
-        replyTo: replyToEmail,
-        subject: `${company} — We Received Your Booking Request`,
-        text: `Hello ${fullName},\n\nThank you for requesting ${service} with ${company} for ${eventDate}. Your request is currently Pending review by our production coordinator, who will confirm crew and studio availability shortly.\n\nWarm regards,\n${company}`,
-        html: wrapEmailTemplate(
-          'Booking Request Received',
-          `<p>Hello ${escapeHtml(fullName)},</p>
-           <p>Thank you for contacting <strong>${escapeHtml(company)}</strong> regarding <strong>${escapeHtml(service)}</strong> on <strong>${escapeHtml(eventDate)}</strong>.</p>
-           <p>Your request is currently marked as <strong>Pending</strong> while our production coordinator verifies crew, equipment, and studio availability. You will receive an official confirmation email once approved.</p>`,
-          company,
-          replyToEmail
-        ),
-      });
-      customerDelivered = custRes.delivered;
-      if (!custRes.delivered && custRes.reason) {
-        lastError = custRes.reason;
-      }
-    }
-
-    return res.json({
-      configured: true,
-      adminDelivered,
-      customerDelivered,
-      ...(lastError ? { reason: lastError } : {}),
+    const adminDashboardUrl = `${getOriginUrl(req)}/admin`;
+    const result = await dispatchBookingNotificationEmails({
+      booking,
+      settings,
+      adminDashboardUrl,
     });
+
+    return res.json(result);
   });
 
   app.post('/api/notify/contact', publicFormLimiter, requireValidFormToken, recipientEmailCooldown, async (req, res) => {
