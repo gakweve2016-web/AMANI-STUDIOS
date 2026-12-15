@@ -92,6 +92,7 @@ export function AdminDashboardPage() {
     offers,
     mediaAssets,
     contactMessages,
+    ensureAdminAuth,
     signInWithGoogle,
     logoutAdmin,
   } = useCms();
@@ -110,6 +111,10 @@ export function AdminDashboardPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    ensureAdminAuth();
+  }, [ensureAdminAuth]);
 
   useEffect(() => {
     if (!visibleNavItems.some((item) => item.id === activeTab)) {

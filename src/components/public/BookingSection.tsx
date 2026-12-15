@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCms } from '../../context/CmsContext';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { handleFirestoreError, OperationType } from '../../lib/firebase';
 import { obtainFormToken, postProtectedFormJson } from '../../lib/formToken';
 import { BOOKING_SERVICES, clampString, FIELD_LIMITS, isValidEmail } from '../../lib/validation';
 import { Reveal, ScrollColorSection, STUDIO_EASE } from '../MotionPrimitives';
@@ -110,6 +109,11 @@ export function BookingSection() {
     try {
       let createdDocId = '';
       try {
+        const [{ addDoc, collection, serverTimestamp }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../../lib/firebase'),
+        ]);
+        const db = await getFirebaseDb();
         const docRef = await addDoc(collection(db, 'bookings'), {
           fullName: cleanName,
           email: cleanEmail,

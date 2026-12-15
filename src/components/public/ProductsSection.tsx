@@ -11,10 +11,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useCms } from '../../context/CmsContext';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { handleFirestoreError, OperationType } from '../../lib/firebase';
 import { obtainFormToken, postProtectedFormJson } from '../../lib/formToken';
 import { getAspectClassForOrientation } from '../../lib/mediaFraming';
 import { clampString, FIELD_LIMITS, formatCurrency, isValidEmail } from '../../lib/validation';
@@ -264,6 +263,11 @@ export function ProductsSection() {
     try {
       let createdOrderId = '';
       try {
+        const [{ addDoc, collection, serverTimestamp }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../../lib/firebase'),
+        ]);
+        const db = await getFirebaseDb();
         const docRef = await addDoc(collection(db, 'product_orders'), {
           customerName: cleanName,
           email: cleanEmail,

@@ -53,47 +53,54 @@ export function HeaderNav() {
     .filter((n) => n.visible && n.href !== '/admin' && !n.href.startsWith('/admin/'))
     .slice(0, 6);
 
-  // Track active section in viewport for smooth underline indicator
+  // Track active section in viewport for smooth underline indicator (attached after initial paint)
   useEffect(() => {
     if (location.pathname !== '/') {
       setActiveSection('');
       return;
     }
 
-    const sectionIds = [
-      'home',
-      'about',
-      'services',
-      'offers',
-      'products',
-      'gallery',
-      'booking',
-      'team',
-      'contact',
-    ];
-    const elements = sectionIds
-      .map((id) => document.getElementById(id))
-      .filter((el): el is HTMLElement => Boolean(el));
+    let observer: IntersectionObserver | null = null;
+    const attachTimer = window.setTimeout(() => {
+      const sectionIds = [
+        'home',
+        'about',
+        'services',
+        'offers',
+        'products',
+        'gallery',
+        'booking',
+        'team',
+        'contact',
+      ];
+      const elements = sectionIds
+        .map((id) => document.getElementById(id))
+        .filter((el): el is HTMLElement => Boolean(el));
 
-    if (elements.length === 0) return;
+      if (elements.length === 0) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible[0]?.target?.id) {
-          setActiveSection(visible[0].target.id);
+      observer = new IntersectionObserver(
+        (entries) => {
+          const visible = entries
+            .filter((entry) => entry.isIntersecting)
+            .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+          if (visible[0]?.target?.id) {
+            setActiveSection(visible[0].target.id);
+          }
+        },
+        {
+          rootMargin: '-32% 0px -52% 0px',
+          threshold: [0.05, 0.25, 0.5],
         }
-      },
-      {
-        rootMargin: '-32% 0px -52% 0px',
-        threshold: [0.05, 0.25, 0.5],
-      }
-    );
+      );
 
-    elements.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
+      elements.forEach((el) => observer!.observe(el));
+    }, 450);
+
+    return () => {
+      window.clearTimeout(attachTimer);
+      if (observer) observer.disconnect();
+    };
   }, [location.pathname, visibleLinks.length]);
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -224,11 +231,7 @@ export function HeaderNav() {
               }`;
 
               const underline = active ? (
-                <motion.span
-                  layoutId="headerNavActiveUnderline"
-                  transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                  className="absolute inset-x-0 -bottom-0.5 h-[2px] bg-[var(--studio-bronze)]"
-                />
+                <span className="absolute inset-x-0 -bottom-0.5 h-[2px] bg-[var(--studio-bronze)] origin-left scale-x-100 transition-transform duration-200 ease-out" />
               ) : (
                 <span className="absolute inset-x-0 -bottom-0.5 h-[1.5px] bg-[var(--studio-ink)]/70 origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-300 ease-out" />
               );

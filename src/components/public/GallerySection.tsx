@@ -171,16 +171,9 @@ export function GallerySection() {
                     setLightboxIndex(null);
                   }}
                   className={`relative px-3.5 py-2 text-xs font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
-                    active ? 'text-white' : 'text-[#A8A29E] hover:text-white'
+                    active ? 'bg-[#D97706] text-white' : 'text-[#A8A29E] hover:text-white'
                   }`}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="galleryActiveFilter"
-                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 bg-[#D97706]"
-                    />
-                  )}
                   <span className="relative z-10">{cat}</span>
                 </button>
               );

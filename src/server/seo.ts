@@ -98,11 +98,44 @@ export interface PublicCmsCacheData {
 }
 
 const PUBLIC_CMS_CACHE_TTL_MS = 60_000;
+const FIRESTORE_FETCH_TIMEOUT_MS = 1_800;
 
 let cachedData: (PublicCmsCacheData & { expiresAt: number }) | null = null;
+let refreshInFlight: Promise<PublicCmsCacheData> | null = null;
+
+function snapshotCachedData(data: PublicCmsCacheData): PublicCmsCacheData {
+  return {
+    settings: data.settings,
+    heroSlides: data.heroSlides,
+    services: data.services,
+    offers: data.offers,
+    products: data.products,
+    team: data.team,
+    gallery: data.gallery,
+    testimonials: data.testimonials,
+    isSeeded: data.isSeeded,
+    generatedAt: data.generatedAt,
+  };
+}
+
+function buildDefaultPublicCms(now: number): PublicCmsCacheData {
+  return {
+    settings: DEFAULT_SITE_SETTINGS,
+    heroSlides: DEFAULT_HERO_SLIDES,
+    services: DEFAULT_SERVICES,
+    offers: DEFAULT_OFFERS,
+    products: DEFAULT_PRODUCTS,
+    team: DEFAULT_TEAM,
+    gallery: DEFAULT_GALLERY,
+    testimonials: DEFAULT_TESTIMONIALS,
+    isSeeded: false,
+    generatedAt: now,
+  };
+}
 
 export function invalidateSeoCache() {
   cachedData = null;
+  refreshInFlight = null;
 }
 
 async function queryPublicCollection<T extends { order?: number }>(
@@ -114,6 +147,7 @@ async function queryPublicCollection<T extends { order?: number }>(
     const res = await fetch(`${base}:runQuery?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
       body: JSON.stringify({
         structuredQuery: {
           from: [{ collectionId }],
@@ -139,37 +173,16 @@ async function queryPublicCollection<T extends { order?: number }>(
   }
 }
 
-export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
+async function fetchPublicCmsFromFirestore(): Promise<PublicCmsCacheData> {
   const now = Date.now();
-  if (cachedData && now < cachedData.expiresAt) {
-    return {
-      settings: cachedData.settings,
-      heroSlides: cachedData.heroSlides,
-      services: cachedData.services,
-      offers: cachedData.offers,
-      products: cachedData.products,
-      team: cachedData.team,
-      gallery: cachedData.gallery,
-      testimonials: cachedData.testimonials,
-      isSeeded: cachedData.isSeeded,
-      generatedAt: cachedData.generatedAt,
-    };
-  }
-
   const cfg = loadFirebaseConfig();
   if (!cfg || !cfg.projectId || cfg.projectId === 'remixed-project-id') {
-    return {
-      settings: DEFAULT_SITE_SETTINGS,
-      heroSlides: DEFAULT_HERO_SLIDES,
-      services: DEFAULT_SERVICES,
-      offers: DEFAULT_OFFERS,
-      products: DEFAULT_PRODUCTS,
-      team: DEFAULT_TEAM,
-      gallery: DEFAULT_GALLERY,
-      testimonials: DEFAULT_TESTIMONIALS,
-      isSeeded: false,
-      generatedAt: now,
+    const fallback = buildDefaultPublicCms(now);
+    cachedData = {
+      ...fallback,
+      expiresAt: now + PUBLIC_CMS_CACHE_TTL_MS,
     };
+    return fallback;
   }
 
   const base = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId || '(default)'}/documents`;
@@ -194,7 +207,9 @@ export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
       rawGallery,
       rawTestimonials,
     ] = await Promise.all([
-      fetch(`${base}/site_settings/main?key=${encodeURIComponent(cfg.apiKey)}`).catch(() => null),
+      fetch(`${base}/site_settings/main?key=${encodeURIComponent(cfg.apiKey)}`, {
+        signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+      }).catch(() => null),
       queryPublicCollection<HeroSlide>(base, cfg.apiKey, 'hero_slides'),
       queryPublicCollection<ServiceItem>(base, cfg.apiKey, 'services'),
       queryPublicCollection<PromotionalOffer>(base, cfg.apiKey, 'offers'),
@@ -279,8 +294,7 @@ export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
     // Fallback gracefully to defaults if network/database unavailable during startup
   }
 
-  cachedData = {
-    expiresAt: now + PUBLIC_CMS_CACHE_TTL_MS,
+  const nextData: PublicCmsCacheData = {
     settings,
     heroSlides,
     services,
@@ -293,18 +307,33 @@ export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
     generatedAt: now,
   };
 
-  return {
-    settings,
-    heroSlides,
-    services,
-    offers,
-    products,
-    team,
-    gallery,
-    testimonials,
-    isSeeded,
-    generatedAt: now,
+  cachedData = {
+    ...nextData,
+    expiresAt: now + PUBLIC_CMS_CACHE_TTL_MS,
   };
+
+  return snapshotCachedData(nextData);
+}
+
+function triggerBackgroundRefresh(): Promise<PublicCmsCacheData> {
+  if (!refreshInFlight) {
+    refreshInFlight = fetchPublicCmsFromFirestore().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
+  const now = Date.now();
+  if (cachedData) {
+    if (now >= cachedData.expiresAt) {
+      void triggerBackgroundRefresh();
+    }
+    return snapshotCachedData(cachedData);
+  }
+
+  return triggerBackgroundRefresh();
 }
 
 export function escapeAttr(str: string): string {
@@ -781,10 +810,12 @@ export function buildSeoHtmlInjection(
     )
     .join('');
 
-  const ssrFallbackHtml =
+  const ssrFallbackInner =
     isAdminRoute
       ? `<main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p></main>`
       : `<header><nav aria-label="Studio Navigation"><a href="/">Home</a> <a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></nav></header><main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p><h2>Production Services</h2><ul>${serviceLinksHtml}</ul><h2>Studio Contact</h2><p>Email: <a href="mailto:${escapeAttr(studioEmail)}">${escapeHtmlText(studioEmail)}</a>${studioPhone ? ` · Phone: <a href="tel:${escapeAttr(studioPhone.replace(/[^+\d]/g, ''))}">${escapeHtmlText(studioPhone)}</a>` : ''} · Location: ${escapeHtmlText(studioAddress.formatted)}</p></main><footer><a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></footer>`;
+
+  const ssrFallbackHtml = `<div class="amani-ssr-fallback">${ssrFallbackInner}</div>`;
 
   out = out.replace('<!--SSR_META-->', extraMetaLines);
   out = out.replace('<!--SSR_JSONLD-->', `${jsonLdScript}${bootstrapScript}`);

@@ -514,6 +514,7 @@ async function startServer() {
           storageDir: UPLOADS_DIR,
         });
         invalidateSeoCache();
+        void getPublicCmsForSeo();
         return res.json(saved);
       } catch (err) {
         return res.status(400).json({
@@ -786,6 +787,7 @@ async function startServer() {
 
   app.post('/api/admin/revalidate-cache', verifyAdminServerSide, (_req, res) => {
     invalidateSeoCache();
+    void getPublicCmsForSeo();
     return res.json({ ok: true });
   });
 
@@ -817,6 +819,7 @@ async function startServer() {
       }
       const deleted = await deleteHostingerUploadedImage(storagePath, UPLOADS_DIR);
       invalidateSeoCache();
+      void getPublicCmsForSeo();
       return res.json({ ok: true, provider: 'hostinger-storage', deleted });
     } catch (err) {
       return res.status(500).json({
@@ -1339,6 +1342,11 @@ async function startServer() {
       })
     );
 
+    const distHtmlPath = path.join(distDir, 'index.html');
+    let cachedDistHtmlTemplate = fs.existsSync(distHtmlPath)
+      ? fs.readFileSync(distHtmlPath, 'utf-8')
+      : null;
+
     app.use('*', async (req, res) => {
       try {
         const origin = getOriginUrl(req);
@@ -1370,9 +1378,11 @@ async function startServer() {
             .send(markdown);
         }
 
-        const rawHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+        if (!cachedDistHtmlTemplate) {
+          cachedDistHtmlTemplate = fs.readFileSync(distHtmlPath, 'utf-8');
+        }
         const { html, statusCode } = buildSeoHtmlInjection(
-          rawHtml,
+          cachedDistHtmlTemplate,
           req.originalUrl,
           origin,
           settings,
@@ -1411,6 +1421,7 @@ async function startServer() {
   const PORT = resolveListenPort();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Amani Studio server listening on http://0.0.0.0:${PORT}`);
+    void getPublicCmsForSeo();
   });
 }
 

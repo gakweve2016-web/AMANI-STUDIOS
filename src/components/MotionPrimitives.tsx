@@ -1,10 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import {
   motion,
-  useMotionValue,
-  useMotionValueEvent,
   useReducedMotion,
-  useScroll,
   type HTMLMotionProps,
 } from 'motion/react';
 import { useTheme, type Theme } from '../context/ThemeContext';
@@ -217,12 +214,8 @@ interface ScrollColorSectionProps {
  */
 export function ScrollColorSection({
   id,
-  fromBg,
   toBg,
-  midBg,
-  darkFromBg,
   darkToBg,
-  darkMidBg,
   topBlendColor,
   bottomBlendColor,
   darkTopBlendColor,
@@ -230,13 +223,9 @@ export function ScrollColorSection({
   className = '',
   children,
 }: ScrollColorSectionProps) {
-  const ref = useRef<HTMLElement>(null);
-  const prefersReduced = useReducedMotion();
   const { theme } = useTheme();
 
-  const resolvedFrom = resolveSectionColor(fromBg, darkFromBg, theme);
   const resolvedTo = resolveSectionColor(toBg, darkToBg, theme);
-  const resolvedMid = midBg ? resolveSectionColor(midBg, darkMidBg, theme) : undefined;
   const resolvedTopBlend = topBlendColor
     ? resolveSectionColor(topBlendColor, darkTopBlendColor, theme)
     : undefined;
@@ -244,37 +233,11 @@ export function ScrollColorSection({
     ? resolveSectionColor(bottomBlendColor, darkBottomBlendColor, theme)
     : undefined;
 
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ['start 100%', 'start 68%'],
-  });
-
-  const computeBackground = (progress: number) => {
-    if (prefersReduced) return resolvedTo;
-    if (resolvedMid) {
-      return progress <= 0.5
-        ? interpolateHexColor(resolvedFrom, resolvedMid, progress * 2)
-        : interpolateHexColor(resolvedMid, resolvedTo, (progress - 0.5) * 2);
-    }
-    return interpolateHexColor(resolvedFrom, resolvedTo, progress);
-  };
-
-  const backgroundColor = useMotionValue(computeBackground(scrollYProgress.get()));
-
-  useMotionValueEvent(scrollYProgress, 'change', (latest) => {
-    backgroundColor.set(computeBackground(latest));
-  });
-
-  useEffect(() => {
-    backgroundColor.set(computeBackground(scrollYProgress.get()));
-  }, [resolvedFrom, resolvedMid, resolvedTo, prefersReduced]);
-
   return (
-    <motion.section
-      ref={ref}
+    <section
       id={id}
-      style={prefersReduced ? { backgroundColor: resolvedTo } : { backgroundColor }}
-      className={`relative ${className}`}
+      style={{ backgroundColor: resolvedTo }}
+      className={`relative transition-colors duration-300 ${className}`}
     >
       {resolvedTopBlend && (
         <div
@@ -295,7 +258,7 @@ export function ScrollColorSection({
           }}
         />
       )}
-    </motion.section>
+    </section>
   );
 }
 

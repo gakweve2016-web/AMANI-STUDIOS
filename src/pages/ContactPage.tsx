@@ -10,14 +10,13 @@ import {
   MessageCircle,
   Phone,
 } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { Link } from 'react-router-dom';
 import { Reveal } from '../components/MotionPrimitives';
 import { SeoHeadSync } from '../components/SeoHeadSync';
 import { ContactFooterSection } from '../components/public/ContactFooterSection';
 import { HeaderNav } from '../components/public/HeaderNav';
 import { useCms } from '../context/CmsContext';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { handleFirestoreError, OperationType } from '../lib/firebase';
 import { obtainFormToken, postProtectedFormJson } from '../lib/formToken';
 import { APP_ROUTES } from '../lib/routes';
 import { resolveStudioEmail, resolveStudioPhone } from '../lib/studioIdentity';
@@ -94,6 +93,11 @@ export function ContactPage() {
     setSubmitting(true);
     try {
       try {
+        const [{ addDoc, collection, serverTimestamp }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../lib/firebase'),
+        ]);
+        const db = await getFirebaseDb();
         await addDoc(collection(db, 'contact_messages'), {
           fullName: cleanName,
           email: cleanEmail,

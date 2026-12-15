@@ -5,12 +5,11 @@ import {
   Loader2,
   MessageCircle,
 } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { useCms } from '../../context/CmsContext';
 import { useVerifiedMediaUrl } from '../../hooks/useVerifiedMediaUrl';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { handleFirestoreError, OperationType } from '../../lib/firebase';
 import { obtainFormToken, postProtectedFormJson } from '../../lib/formToken';
 import { getMediaObjectStyle, normalizeMediaFraming } from '../../lib/mediaFraming';
 import {
@@ -83,6 +82,11 @@ export function ContactFooterSection() {
     setNSubmitting(true);
     try {
       try {
+        const [{ addDoc, collection, serverTimestamp }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('../../lib/firebase'),
+        ]);
+        const db = await getFirebaseDb();
         await addDoc(collection(db, 'newsletter_subscribers'), {
           email,
           name,
