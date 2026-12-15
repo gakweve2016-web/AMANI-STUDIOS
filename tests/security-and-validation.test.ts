@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { NextFunction, Request, Response } from 'express';
-import { DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS, isBootstrapOwnerEmail } from '../src/lib/seedData.ts';
+import { DEFAULT_PRODUCTS, DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS, isBootstrapOwnerEmail } from '../src/lib/seedData.ts';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   BOOKING_SERVICES,
@@ -12,7 +12,16 @@ import {
   sanitizeHeaderValue,
 } from '../src/lib/validation.ts';
 import { createEmailCooldownLimiter, createRateLimiter } from '../src/server/rateLimit.ts';
-import { escapeAttr, isSafeSeoAssetUrl } from '../src/server/seo.ts';
+import { buildSeoHtmlInjection, escapeAttr, isSafeSeoAssetUrl } from '../src/server/seo.ts';
+import {
+  buildAgentLinkHeader,
+  buildLlmsTxt,
+  buildMarkdownForRoute,
+  buildMcpServerCard,
+  handleMcpJsonRpc,
+  prefersMarkdownResponse,
+} from '../src/server/agentReady.ts';
+import { registerAmaniWebMcpTools } from '../src/lib/webmcp.ts';
 import {
   buildRobotsTxt,
   collectSitemapEntries,
@@ -776,4 +785,124 @@ test('Booking email delivery failure logs safely without throwing or blocking th
     'utf8'
   );
   assert.ok(formTokenSrc.includes('ensureDwellWindow'));
+});
+
+test('Agent-readiness: robots Content-Signal, Link header, llms.txt, Markdown negotiation, MCP Server Card, JSON-RPC, rich JSON-LD, semantic SSR, and WebMCP tools', () => {
+  const origin = 'https://amanistudios.live';
+
+  // 11. Content-Signal directive in robots.txt
+  const robots = buildRobotsTxt(origin);
+  assert.ok(robots.includes('Content-Signal: search=yes, ai-input=yes, ai-train=no'));
+
+  // 7. RFC 8288 Link header advertising llms.txt, server-card, and sitemap
+  const linkHeader = buildAgentLinkHeader(origin);
+  assert.ok(linkHeader.includes('</llms.txt>') || linkHeader.includes('/llms.txt>; rel="alternate"; type="text/markdown"'));
+  assert.ok(linkHeader.includes('/.well-known/mcp/server-card.json>; rel="service-desc"'));
+  assert.ok(linkHeader.includes('/sitemap.xml>; rel="sitemap"'));
+
+  // 6. Accept: text/markdown negotiation
+  assert.equal(prefersMarkdownResponse('text/markdown'), true);
+  assert.equal(prefersMarkdownResponse('text/markdown, text/html;q=0.9'), true);
+  assert.equal(prefersMarkdownResponse('text/html,application/xhtml+xml,application/xml;q=0.9'), false);
+  assert.equal(prefersMarkdownResponse('text/html;q=1.0, text/markdown;q=0.5'), false);
+
+  const homeMd = buildMarkdownForRoute({
+    reqPath: '/',
+    origin,
+    settings: DEFAULT_SITE_SETTINGS,
+    services: DEFAULT_SERVICES,
+    products: DEFAULT_PRODUCTS,
+  });
+  assert.equal(homeMd.statusCode, 200);
+  assert.ok(homeMd.markdown.startsWith('# Amani Studio'));
+  assert.ok(homeMd.markdown.includes('mailto:bookings@amanistudios.live'));
+  assert.ok(homeMd.markdown.includes('/about'));
+  assert.ok(homeMd.markdown.includes('/contact'));
+  assert.ok(homeMd.markdown.includes('/privacy'));
+  assert.ok(homeMd.markdown.includes('/terms'));
+
+  // 5. llms.txt
+  const llms = buildLlmsTxt({
+    origin,
+    settings: DEFAULT_SITE_SETTINGS,
+    services: DEFAULT_SERVICES,
+    products: DEFAULT_PRODUCTS,
+  });
+  assert.ok(llms.startsWith('# Amani Studio'));
+  assert.ok(llms.includes(`${origin}/about`));
+  assert.ok(llms.includes(`${origin}/contact`));
+  assert.ok(llms.includes(`${origin}/.well-known/mcp/server-card.json`));
+
+  // 4. MCP Server Card (SEP-1649) & JSON-RPC
+  const card = buildMcpServerCard({
+    origin,
+    settings: DEFAULT_SITE_SETTINGS,
+    services: DEFAULT_SERVICES,
+  });
+  assert.equal(card.name, 'amani-studio');
+  assert.equal(card.endpoint, `${origin}/api/mcp`);
+  assert.ok(Array.isArray(card.tools) && card.tools.length >= 3);
+
+  const rpcServices = handleMcpJsonRpc({
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_studio_services', arguments: { query: 'podcast' } } },
+    origin,
+    settings: DEFAULT_SITE_SETTINGS,
+    services: DEFAULT_SERVICES,
+    products: DEFAULT_PRODUCTS,
+  });
+  assert.equal(rpcServices.status, 200);
+  assert.ok(JSON.stringify(rpcServices.payload).includes('podcast-production'));
+
+  // 1, 2, 8, 9, 10, 12. SSR HTML injection (H1, linked pages, mailto, Organization/LocalBusiness, sameAs, multiple schema types)
+  const rootDir = path.resolve(import.meta.dirname, '..');
+  const rawHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const ssrHome = buildSeoHtmlInjection(
+    rawHtml,
+    '/',
+    origin,
+    DEFAULT_SITE_SETTINGS,
+    DEFAULT_SERVICES,
+    DEFAULT_PRODUCTS
+  );
+  assert.equal(ssrHome.statusCode, 200);
+  assert.ok(ssrHome.html.includes('<h1>'));
+  assert.ok(ssrHome.html.includes('href="/about"'));
+  assert.ok(ssrHome.html.includes('href="/contact"'));
+  assert.ok(ssrHome.html.includes('href="/privacy"'));
+  assert.ok(ssrHome.html.includes('href="/terms"'));
+  assert.ok(ssrHome.html.includes('mailto:bookings@amanistudios.live'));
+
+  const jsonLdMatch = ssrHome.html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(jsonLdMatch);
+  const parsedLd = JSON.parse(jsonLdMatch[1]) as { '@graph': Array<Record<string, unknown>> };
+  const schemaTypes = new Set(parsedLd['@graph'].map((node) => String(node['@type'])));
+  assert.ok(schemaTypes.has('Organization'));
+  assert.ok(schemaTypes.has('LocalBusiness'));
+  assert.ok(schemaTypes.has('ProfessionalService'));
+  assert.ok(schemaTypes.has('WebSite'));
+  assert.ok(schemaTypes.has('Service'));
+  assert.ok(schemaTypes.has('Product'));
+  assert.ok(schemaTypes.has('FAQPage'));
+
+  const orgNode = parsedLd['@graph'].find((n) => n['@type'] === 'Organization')!;
+  assert.equal(orgNode.email, 'bookings@amanistudios.live');
+  assert.ok(Array.isArray(orgNode.sameAs) && orgNode.sameAs.length >= 3);
+
+  // 3. WebMCP tool registration on page load
+  const registered: Array<{ name: string; execute: (args: Record<string, unknown>) => unknown }> = [];
+  const names = registerAmaniWebMcpTools({
+    registerTool: (tool) => {
+      registered.push(tool);
+    },
+  });
+  assert.ok(names.includes('get_studio_info'));
+  assert.ok(names.includes('list_studio_services'));
+  assert.ok(names.includes('list_equipment_products'));
+  const infoOut = registered.find((t) => t.name === 'get_studio_info')!.execute({}) as {
+    email: string;
+    pages: { about: string; contact: string; privacy: string; terms: string };
+  };
+  assert.equal(infoOut.email, 'bookings@amanistudios.live');
+  assert.ok(infoOut.pages.about.endsWith('/about'));
+  assert.ok(infoOut.pages.contact.endsWith('/contact'));
 });

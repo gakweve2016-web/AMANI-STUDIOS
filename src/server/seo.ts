@@ -1,8 +1,15 @@
 import fs from 'fs';
 import path from 'path';
-import { DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from '../lib/seedData';
-import { isConfiguredContactValue, isConfiguredSocialUrl } from '../lib/validation';
-import type { ServiceItem, SiteSettings } from '../types/cms';
+import { APP_ROUTES, getServiceDetailPath } from '../lib/routes';
+import { DEFAULT_PRODUCTS, DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from '../lib/seedData';
+import {
+  STUDIO_FAQS,
+  resolveSocialProfileUrls,
+  resolveStudioEmail,
+  resolveStudioPhone,
+} from '../lib/studioIdentity';
+import { isConfiguredContactValue } from '../lib/validation';
+import type { ProductItem, ServiceItem, SiteSettings } from '../types/cms';
 
 interface FirebaseConfigFile {
   projectId: string;
@@ -61,6 +68,7 @@ let cachedData: {
   expiresAt: number;
   settings: SiteSettings;
   services: ServiceItem[];
+  products: ProductItem[];
 } | null = null;
 
 export function invalidateSeoCache() {
@@ -70,23 +78,33 @@ export function invalidateSeoCache() {
 export async function getPublicCmsForSeo(): Promise<{
   settings: SiteSettings;
   services: ServiceItem[];
+  products: ProductItem[];
 }> {
   const now = Date.now();
   if (cachedData && now < cachedData.expiresAt) {
-    return { settings: cachedData.settings, services: cachedData.services };
+    return {
+      settings: cachedData.settings,
+      services: cachedData.services,
+      products: cachedData.products,
+    };
   }
 
   const cfg = loadFirebaseConfig();
   if (!cfg || !cfg.projectId || cfg.projectId === 'remixed-project-id') {
-    return { settings: DEFAULT_SITE_SETTINGS, services: DEFAULT_SERVICES };
+    return {
+      settings: DEFAULT_SITE_SETTINGS,
+      services: DEFAULT_SERVICES,
+      products: DEFAULT_PRODUCTS,
+    };
   }
 
   const base = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId || '(default)'}/documents`;
   let settings: SiteSettings = DEFAULT_SITE_SETTINGS;
   let services: ServiceItem[] = DEFAULT_SERVICES;
+  let products: ProductItem[] = DEFAULT_PRODUCTS;
 
   try {
-    const [settingsRes, servicesRes] = await Promise.all([
+    const [settingsRes, servicesRes, productsRes] = await Promise.all([
       fetch(`${base}/site_settings/main?key=${encodeURIComponent(cfg.apiKey)}`),
       fetch(`${base}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
         method: 'POST',
@@ -94,6 +112,16 @@ export async function getPublicCmsForSeo(): Promise<{
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId: 'services' }],
+            limit: 100,
+          },
+        }),
+      }),
+      fetch(`${base}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'products' }],
             limit: 100,
           },
         }),
@@ -118,7 +146,9 @@ export async function getPublicCmsForSeo(): Promise<{
         document?: { name: string; fields?: Record<string, FirestoreValue> };
       }>;
       const docs = Array.isArray(rawRows)
-        ? rawRows.map((row) => row.document).filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
+        ? rawRows
+            .map((row) => row.document)
+            .filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
         : [];
       if (docs.length > 0) {
         services = docs
@@ -145,6 +175,23 @@ export async function getPublicCmsForSeo(): Promise<{
         }
       }
     }
+
+    if (productsRes.ok) {
+      const rawProductRows = (await productsRes.json()) as Array<{
+        document?: { name: string; fields?: Record<string, FirestoreValue> };
+      }>;
+      const productDocs = Array.isArray(rawProductRows)
+        ? rawProductRows
+            .map((row) => row.document)
+            .filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
+        : [];
+      if (productDocs.length > 0) {
+        products = productDocs
+          .map((d) => decodeFirestoreDoc(d) as unknown as ProductItem)
+          .filter((p) => p.published !== false)
+          .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+      }
+    }
   } catch {
     // Fallback gracefully to defaults if network/database unavailable during startup
   }
@@ -153,9 +200,10 @@ export async function getPublicCmsForSeo(): Promise<{
     expiresAt: now + 15_000,
     settings,
     services,
+    products,
   };
 
-  return { settings, services };
+  return { settings, services, products };
 }
 
 export function escapeAttr(str: string): string {
@@ -165,6 +213,14 @@ export function escapeAttr(str: string): string {
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 export function isSafeSeoAssetUrl(rawUrl?: string | null): boolean {
@@ -177,79 +233,260 @@ export function isSafeSeoAssetUrl(rawUrl?: string | null): boolean {
   return lower.startsWith('http://') || lower.startsWith('https://') || trimmed.startsWith('/');
 }
 
+function resolveAssetUrl(rawUrl: string | undefined | null, originUrl: string): string {
+  if (!isSafeSeoAssetUrl(rawUrl)) return '';
+  const trimmed = rawUrl!.trim();
+  return trimmed.startsWith('http') ? trimmed : `${originUrl}${trimmed}`;
+}
+
 export function buildSeoHtmlInjection(
   htmlTemplate: string,
   reqPath: string,
   originUrl: string,
   settings: SiteSettings,
-  services: ServiceItem[]
+  services: ServiceItem[],
+  products: ProductItem[] = DEFAULT_PRODUCTS
 ): { html: string; statusCode: number } {
-  const cleanPath = reqPath.split('?')[0] || '/';
+  const cleanPath = (reqPath.split('?')[0] || '/').replace(/\/+$/, '') || '/';
   const canonicalUrl = `${originUrl}${cleanPath === '/' ? '' : cleanPath}`;
   const company = settings.companyName || 'Amani Studio';
-  const defaultOgImage = isSafeSeoAssetUrl(settings.ogImageUrl)
-    ? settings.ogImageUrl.startsWith('http')
-      ? settings.ogImageUrl
-      : `${originUrl}${settings.ogImageUrl}`
-    : '';
+  const defaultOgImage = resolveAssetUrl(settings.ogImageUrl, originUrl);
+  const logoImage = resolveAssetUrl(settings.logoUrl, originUrl) || defaultOgImage;
+
+  const studioEmail = resolveStudioEmail(settings);
+  const studioPhone = resolveStudioPhone(settings);
+  const sameAs = resolveSocialProfileUrls(settings.socialLinks);
+  const publishedServices = (services || [])
+    .filter((s) => s.published !== false)
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const publishedProducts = (products || [])
+    .filter((p) => p.published !== false)
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 
   let pageTitle = settings.seoTitle || `${company} — Creative Media Production`;
   let pageDesc = settings.seoDescription || settings.aboutDescription;
   let ogImage = defaultOgImage;
   let robotsContent = 'index, follow';
   let statusCode = 200;
-  let jsonLd: Record<string, unknown> | null = null;
+  let ssrH1 = `${company} — ${settings.tagline || 'Creative Media, Sound & Event Production'}`;
+  let ssrSummary = pageDesc;
 
-  const sameAs = (settings.socialLinks || [])
-    .filter((s) => s.enabled && isConfiguredSocialUrl(s.url))
-    .map((s) => s.url);
+  const addressNode = isConfiguredContactValue(settings.physicalAddress)
+    ? {
+        '@type': 'PostalAddress',
+        streetAddress: settings.physicalAddress.trim(),
+      }
+    : undefined;
 
-  const localBusinessSchema: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'ProfessionalService',
+  const contactPointNode = {
+    '@type': 'ContactPoint',
+    contactType: 'customer service',
+    email: studioEmail,
+    ...(studioPhone ? { telephone: studioPhone } : {}),
+    availableLanguage: ['English', 'French', 'Kinyarwanda', 'Swahili'],
+  };
+
+  const organizationNode: Record<string, unknown> = {
+    '@type': 'Organization',
+    '@id': `${originUrl}/#organization`,
     name: company,
-    description: pageDesc,
+    description: settings.aboutDescription || pageDesc,
     url: originUrl,
-    ...(ogImage ? { image: ogImage } : {}),
-    ...(isConfiguredContactValue(settings.contactEmail) ? { email: settings.contactEmail } : {}),
-    ...(isConfiguredContactValue(settings.contactPhone) ? { telephone: settings.contactPhone } : {}),
-    ...(isConfiguredContactValue(settings.physicalAddress)
-      ? {
-          address: {
-            '@type': 'PostalAddress',
-            streetAddress: settings.physicalAddress,
-          },
-        }
+    email: studioEmail,
+    ...(studioPhone ? { telephone: studioPhone } : {}),
+    ...(logoImage ? { logo: logoImage, image: logoImage } : {}),
+    ...(addressNode ? { address: addressNode } : {}),
+    ...(isConfiguredContactValue(settings.serviceArea)
+      ? { areaServed: settings.serviceArea.trim() }
       : {}),
-    ...(isConfiguredContactValue(settings.serviceArea) ? { areaServed: settings.serviceArea } : {}),
+    contactPoint: contactPointNode,
     ...(sameAs.length > 0 ? { sameAs } : {}),
   };
 
+  const localBusinessNode: Record<string, unknown> = {
+    '@type': 'LocalBusiness',
+    '@id': `${originUrl}/#localbusiness`,
+    name: company,
+    description: settings.aboutDescription || pageDesc,
+    url: originUrl,
+    email: studioEmail,
+    ...(studioPhone ? { telephone: studioPhone } : {}),
+    ...(ogImage ? { image: ogImage } : {}),
+    ...(addressNode ? { address: addressNode } : {}),
+    ...(isConfiguredContactValue(settings.serviceArea)
+      ? { areaServed: settings.serviceArea.trim() }
+      : {}),
+    contactPoint: contactPointNode,
+    parentOrganization: { '@id': `${originUrl}/#organization` },
+    ...(sameAs.length > 0 ? { sameAs } : {}),
+  };
+
+  const professionalServiceNode: Record<string, unknown> = {
+    '@type': 'ProfessionalService',
+    '@id': `${originUrl}/#professionalservice`,
+    name: company,
+    description: pageDesc,
+    url: originUrl,
+    email: studioEmail,
+    ...(studioPhone ? { telephone: studioPhone } : {}),
+    ...(ogImage ? { image: ogImage } : {}),
+    ...(addressNode ? { address: addressNode } : {}),
+    ...(isConfiguredContactValue(settings.serviceArea)
+      ? { areaServed: settings.serviceArea.trim() }
+      : {}),
+    ...(sameAs.length > 0 ? { sameAs } : {}),
+  };
+
+  const webSiteNode: Record<string, unknown> = {
+    '@type': 'WebSite',
+    '@id': `${originUrl}/#website`,
+    url: originUrl,
+    name: company,
+    description: pageDesc,
+    publisher: { '@id': `${originUrl}/#organization` },
+  };
+
+  const serviceGraphNodes = publishedServices.map((svc) => ({
+    '@type': 'Service',
+    '@id': `${originUrl}${getServiceDetailPath(svc.slug)}#service`,
+    name: svc.title,
+    description: svc.fullDescription || svc.shortSummary,
+    url: `${originUrl}${getServiceDetailPath(svc.slug)}`,
+    provider: { '@id': `${originUrl}/#organization` },
+    ...(svc.startingPrice > 0
+      ? {
+          offers: {
+            '@type': 'Offer',
+            price: String(svc.startingPrice),
+            priceCurrency: settings.currencyCode || 'RWF',
+            url: `${originUrl}${getServiceDetailPath(svc.slug)}`,
+          },
+        }
+      : {}),
+  }));
+
+  const productGraphNodes = publishedProducts.map((prod) => ({
+    '@type': 'Product',
+    '@id': `${originUrl}/#product-${prod.id}`,
+    name: prod.name,
+    description: prod.shortDescription,
+    category: prod.category,
+    ...(resolveAssetUrl(prod.imageUrl, originUrl)
+      ? { image: resolveAssetUrl(prod.imageUrl, originUrl) }
+      : {}),
+    brand: { '@id': `${originUrl}/#organization` },
+    offers: {
+      '@type': 'Offer',
+      price: String(prod.price),
+      priceCurrency: settings.currencyCode || 'RWF',
+      availability:
+        prod.inStock && prod.stockQuantity !== 0
+          ? 'https://schema.org/InStock'
+          : 'https://schema.org/OutOfStock',
+      url: `${originUrl}/#products`,
+    },
+  }));
+
+  const faqPageNode: Record<string, unknown> = {
+    '@type': 'FAQPage',
+    '@id': `${originUrl}/#faq`,
+    mainEntity: STUDIO_FAQS.map((item) => ({
+      '@type': 'Question',
+      name: item.question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.answer,
+      },
+    })),
+  };
+
+  let jsonLd: Record<string, unknown> | null = null;
+
   if (cleanPath === '/' || cleanPath === '') {
-    jsonLd = localBusinessSchema;
+    jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        organizationNode,
+        localBusinessNode,
+        professionalServiceNode,
+        webSiteNode,
+        faqPageNode,
+        ...serviceGraphNodes,
+        ...productGraphNodes,
+      ],
+    };
+  } else if (cleanPath === APP_ROUTES.ABOUT) {
+    pageTitle = `About Us | ${company}`;
+    pageDesc = settings.aboutDescription || pageDesc;
+    ssrH1 = `About ${company}`;
+    ssrSummary = `${settings.aboutDescription} ${settings.aboutServicesSummary || ''}`.trim();
+    jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        organizationNode,
+        localBusinessNode,
+        {
+          '@type': 'AboutPage',
+          url: canonicalUrl,
+          name: pageTitle,
+          description: pageDesc,
+          mainEntity: { '@id': `${originUrl}/#organization` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: originUrl },
+            { '@type': 'ListItem', position: 2, name: 'About Us', item: canonicalUrl },
+          ],
+        },
+      ],
+    };
+  } else if (cleanPath === APP_ROUTES.CONTACT) {
+    pageTitle = `Contact Us | ${company}`;
+    pageDesc = `Contact ${company} for commercial photography, videography, livestreaming, podcast production, and event sound bookings.`;
+    ssrH1 = `Contact ${company}`;
+    ssrSummary = pageDesc;
+    jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        organizationNode,
+        localBusinessNode,
+        {
+          '@type': 'ContactPage',
+          url: canonicalUrl,
+          name: pageTitle,
+          description: pageDesc,
+          mainEntity: { '@id': `${originUrl}/#organization` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: originUrl },
+            { '@type': 'ListItem', position: 2, name: 'Contact Us', item: canonicalUrl },
+          ],
+        },
+      ],
+    };
   } else if (cleanPath.startsWith('/services/')) {
-    const slug = cleanPath.replace('/services/', '').replace(/\/+$/, '');
-    const matched = services.find((s) => s.slug === slug);
+    const slug = decodeURIComponent(cleanPath.slice('/services/'.length));
+    const matched = publishedServices.find((s) => s.slug === slug);
     if (matched) {
       pageTitle = matched.seoTitle || `${matched.title} | ${company}`;
       pageDesc = matched.seoDescription || matched.shortSummary;
-      if (isSafeSeoAssetUrl(matched.imageUrl)) {
-        ogImage = matched.imageUrl.startsWith('http')
-          ? matched.imageUrl
-          : `${originUrl}${matched.imageUrl}`;
-      }
+      ssrH1 = matched.title;
+      ssrSummary = matched.fullDescription || matched.shortSummary;
+      const serviceImg = resolveAssetUrl(matched.imageUrl, originUrl);
+      if (serviceImg) ogImage = serviceImg;
       jsonLd = {
         '@context': 'https://schema.org',
         '@graph': [
+          organizationNode,
           {
             '@type': 'Service',
             name: matched.title,
             description: matched.fullDescription || matched.shortSummary,
-            provider: {
-              '@type': 'Organization',
-              name: company,
-              url: originUrl,
-            },
+            url: canonicalUrl,
+            provider: { '@id': `${originUrl}/#organization` },
             ...(matched.startingPrice > 0
               ? {
                   offers: {
@@ -274,22 +511,70 @@ export function buildSeoHtmlInjection(
       pageTitle = `Service Not Found | ${company}`;
       pageDesc = 'The requested creative production service could not be found.';
       robotsContent = 'noindex, follow';
+      ssrH1 = 'Service Not Found';
+      ssrSummary = pageDesc;
     }
-  } else if (cleanPath === '/privacy') {
+  } else if (cleanPath === APP_ROUTES.PRIVACY) {
     pageTitle = `Privacy Policy | ${company}`;
     pageDesc = `Privacy policy and customer data protection standards for ${company}.`;
-  } else if (cleanPath === '/terms') {
+    ssrH1 = 'Privacy Policy';
+    ssrSummary = settings.privacyPolicyContent || pageDesc;
+    jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        organizationNode,
+        {
+          '@type': 'WebPage',
+          url: canonicalUrl,
+          name: pageTitle,
+          description: pageDesc,
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: originUrl },
+            { '@type': 'ListItem', position: 2, name: 'Privacy Policy', item: canonicalUrl },
+          ],
+        },
+      ],
+    };
+  } else if (cleanPath === APP_ROUTES.TERMS) {
     pageTitle = `Terms and Conditions | ${company}`;
     pageDesc = `Booking terms and creative production service conditions for ${company}.`;
-  } else if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    ssrH1 = 'Terms and Conditions';
+    ssrSummary = settings.termsContent || pageDesc;
+    jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        organizationNode,
+        {
+          '@type': 'WebPage',
+          url: canonicalUrl,
+          name: pageTitle,
+          description: pageDesc,
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: originUrl },
+            { '@type': 'ListItem', position: 2, name: 'Terms and Conditions', item: canonicalUrl },
+          ],
+        },
+      ],
+    };
+  } else if (cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/')) {
     pageTitle = `Admin Dashboard | ${company}`;
     pageDesc = `Protected administrator workspace for ${company}.`;
     robotsContent = 'noindex, nofollow';
+    ssrH1 = `${company} Administration`;
+    ssrSummary = pageDesc;
   } else {
     statusCode = 404;
     pageTitle = `Page Not Found | ${company}`;
     pageDesc = `The requested page was not found on ${company}.`;
     robotsContent = 'noindex, follow';
+    ssrH1 = 'Page Not Found';
+    ssrSummary = pageDesc;
   }
 
   let out = htmlTemplate;
@@ -309,6 +594,8 @@ export function buildSeoHtmlInjection(
 
   const extraMetaLines = [
     `<link rel="canonical" href="${escapeAttr(canonicalUrl)}" />`,
+    `<link rel="alternate" type="text/markdown" title="LLMs.txt" href="${escapeAttr(`${originUrl}/llms.txt`)}" />`,
+    `<link rel="service-desc" type="application/json" title="MCP Server Card" href="${escapeAttr(`${originUrl}/.well-known/mcp/server-card.json`)}" />`,
     `<meta name="robots" content="${escapeAttr(robotsContent)}" />`,
     `<meta property="og:url" content="${escapeAttr(canonicalUrl)}" />`,
     `<meta property="og:site_name" content="${escapeAttr(company)}" />`,
@@ -334,8 +621,24 @@ export function buildSeoHtmlInjection(
     ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>`
     : '';
 
+  // Semantic pre-hydration HTML inside <div id="root"> ensures static HTML readers and
+  // automated crawlers observe heading hierarchy, contact links, and business/legal links immediately.
+  // React replaces <div id="root"> on mount without affecting interactive layout or styling.
+  const serviceLinksHtml = publishedServices
+    .map(
+      (svc) =>
+        `<li><a href="${escapeAttr(getServiceDetailPath(svc.slug))}">${escapeHtmlText(svc.title)}</a></li>`
+    )
+    .join('');
+
+  const ssrFallbackHtml =
+    cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/')
+      ? `<main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p></main>`
+      : `<header><nav aria-label="Studio Navigation"><a href="/">Home</a> <a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></nav></header><main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p><h2>Production Services</h2><ul>${serviceLinksHtml}</ul><h2>Studio Contact</h2><p>Email: <a href="mailto:${escapeAttr(studioEmail)}">${escapeHtmlText(studioEmail)}</a>${studioPhone ? ` · Phone: <a href="tel:${escapeAttr(studioPhone.replace(/[^+\d]/g, ''))}">${escapeHtmlText(studioPhone)}</a>` : ''}</p></main><footer><a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></footer>`;
+
   out = out.replace('<!--SSR_META-->', extraMetaLines);
   out = out.replace('<!--SSR_JSONLD-->', jsonLdScript);
+  out = out.replace('<div id="root"></div>', `<div id="root">${ssrFallbackHtml}</div>`);
 
   return { html: out, statusCode };
 }

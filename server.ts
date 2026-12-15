@@ -31,6 +31,16 @@ import {
   saveHostingerUploadedImage,
 } from './src/server/hostingerMedia';
 import { createEmailCooldownLimiter, createRateLimiter } from './src/server/rateLimit';
+import {
+  buildAgentLinkHeader,
+  buildLlmsTxt,
+  buildMarkdownForRoute,
+  buildMcpServerCard,
+  handleMcpJsonRpc,
+  isAssetOrApiPath,
+  prefersMarkdownResponse,
+  type JsonRpcRequestPayload,
+} from './src/server/agentReady';
 import { buildSeoHtmlInjection, getPublicCmsForSeo, invalidateSeoCache } from './src/server/seo';
 import { buildRobotsTxt, generateSitemapXml } from './src/server/sitemap';
 import type { AdminRole } from './src/types/cms';
@@ -643,7 +653,7 @@ async function startServer() {
     }
   }
 
-  // --- SEO: Dynamic XML Sitemap & Robots.txt ---
+  // --- SEO & Agent Discovery: Sitemap, Robots.txt, llms.txt, and MCP Server Card ---
   app.get('/sitemap.xml', async (req, res) => {
     try {
       const origin = getOriginUrl(req);
@@ -663,6 +673,72 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.send(buildRobotsTxt(origin));
+  });
+
+  app.get('/llms.txt', async (req, res) => {
+    try {
+      const origin = getOriginUrl(req);
+      const { settings, services, products } = await getPublicCmsForSeo();
+      const txt = buildLlmsTxt({ origin, settings, services, products });
+
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Link', buildAgentLinkHeader(origin));
+      return res.send(txt);
+    } catch {
+      return res.status(500).type('text/plain').send('Unable to generate llms.txt');
+    }
+  });
+
+  app.get('/.well-known/mcp/server-card.json', async (req, res) => {
+    try {
+      const origin = getOriginUrl(req);
+      const { settings, services } = await getPublicCmsForSeo();
+      const card = buildMcpServerCard({ origin, settings, services });
+
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.json(card);
+    } catch {
+      return res.status(500).json({ error: 'Unable to publish MCP server card.' });
+    }
+  });
+
+  app.get('/api/mcp', async (req, res) => {
+    try {
+      const origin = getOriginUrl(req);
+      const { settings, services } = await getPublicCmsForSeo();
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.json(buildMcpServerCard({ origin, settings, services }));
+    } catch {
+      return res.status(500).json({ error: 'Unable to load MCP metadata.' });
+    }
+  });
+
+  app.post('/api/mcp', async (req, res) => {
+    try {
+      const origin = getOriginUrl(req);
+      const { settings, services, products } = await getPublicCmsForSeo();
+      const rpc = (req.body && typeof req.body === 'object' ? req.body : {}) as JsonRpcRequestPayload;
+      const result = handleMcpJsonRpc({
+        body: rpc,
+        origin,
+        settings,
+        services,
+        products,
+      });
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(result.status).json(result.payload);
+    } catch {
+      return res.status(500).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32603, message: 'Internal MCP dispatch error' },
+      });
+    }
   });
 
   // --- Admin Auth & Role Verification ---
@@ -1143,17 +1219,48 @@ async function startServer() {
     app.use('*', async (req, res, next) => {
       if (req.originalUrl.startsWith('/api/')) return next();
       try {
+        const origin = getOriginUrl(req);
+        const linkHeader = buildAgentLinkHeader(origin);
+        res.setHeader('Link', linkHeader);
+        res.vary('Accept');
+
+        const { settings, services, products } = await getPublicCmsForSeo();
+
+        if (
+          req.method === 'GET' &&
+          !isAssetOrApiPath(req.originalUrl) &&
+          prefersMarkdownResponse(req.headers.accept)
+        ) {
+          const { markdown, statusCode, noindex } = buildMarkdownForRoute({
+            reqPath: req.originalUrl,
+            origin,
+            settings,
+            services,
+            products,
+          });
+          if (noindex) {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+          }
+          return res
+            .status(statusCode)
+            .set({ 'Content-Type': 'text/markdown; charset=utf-8' })
+            .send(markdown);
+        }
+
         const rawHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        const { settings, services } = await getPublicCmsForSeo();
         const { html, statusCode } = buildSeoHtmlInjection(
           transformed,
           req.originalUrl,
-          getOriginUrl(req),
+          origin,
           settings,
-          services
+          services,
+          products
         );
-        return res.status(statusCode).set({ 'Content-Type': 'text/html' }).end(html);
+        return res
+          .status(statusCode)
+          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .end(html);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
         return next(err);
@@ -1169,16 +1276,47 @@ async function startServer() {
 
     app.use('*', async (req, res) => {
       try {
+        const origin = getOriginUrl(req);
+        const linkHeader = buildAgentLinkHeader(origin);
+        res.setHeader('Link', linkHeader);
+        res.vary('Accept');
+
+        const { settings, services, products } = await getPublicCmsForSeo();
+
+        if (
+          req.method === 'GET' &&
+          !isAssetOrApiPath(req.originalUrl) &&
+          prefersMarkdownResponse(req.headers.accept)
+        ) {
+          const { markdown, statusCode, noindex } = buildMarkdownForRoute({
+            reqPath: req.originalUrl,
+            origin,
+            settings,
+            services,
+            products,
+          });
+          if (noindex) {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+          }
+          return res
+            .status(statusCode)
+            .set({ 'Content-Type': 'text/markdown; charset=utf-8' })
+            .send(markdown);
+        }
+
         const rawHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
-        const { settings, services } = await getPublicCmsForSeo();
         const { html, statusCode } = buildSeoHtmlInjection(
           rawHtml,
           req.originalUrl,
-          getOriginUrl(req),
+          origin,
           settings,
-          services
+          services,
+          products
         );
-        return res.status(statusCode).set({ 'Content-Type': 'text/html' }).end(html);
+        return res
+          .status(statusCode)
+          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .end(html);
       } catch {
         return res.status(500).send('Application build missing. Run npm run build first.');
       }

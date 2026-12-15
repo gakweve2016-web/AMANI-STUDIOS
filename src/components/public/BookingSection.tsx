@@ -289,6 +289,8 @@ export function BookingSection() {
                   transition={{ duration: 0.25, ease: STUDIO_EASE }}
                   onSubmit={handleSubmit}
                   noValidate
+                  toolname="request_studio_booking"
+                  tooldescription="Submit a photography, videography, livestreaming, event coverage, sound system, podcast production, promotional materials, or AI content creation booking inquiry to Amani Studio."
                   className="space-y-7"
                 >
                   {/* Honeypot anti-spam field */}

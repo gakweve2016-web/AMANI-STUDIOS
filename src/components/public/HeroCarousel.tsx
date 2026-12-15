@@ -101,12 +101,6 @@ export function HeroCarousel() {
       onTouchEnd={handleTouchEnd}
       className="relative w-full min-h-[640px] sm:min-h-[700px] lg:min-h-[800px] bg-[#0E0E10] text-white overflow-x-clip overflow-y-clip flex flex-col justify-between"
     >
-      {/* Stable Semantic SEO Heading across Slide Rotations */}
-      <h1 className="sr-only">
-        {companyName} — Commercial Photography, Cinema Videography, Livestreaming, Live Event
-        Coverage, Sound Systems &amp; Podcast Production
-      </h1>
-
       {/* Background Photographic Reel with Ken Burns Drift & Crossfade */}
       {displaySlides.map((slide, idx) => {
         const isCurrent = idx === safeIndex;
@@ -226,18 +220,34 @@ export function HeroCarousel() {
                   </span>
                 </motion.div>
 
-                {/* Editorial Headline */}
-                <motion.h2
-                  initial={false}
-                  animate={{
-                    opacity: isCurrent ? 1 : 0,
-                    y: prefersReduced ? 0 : isCurrent ? 0 : 12,
-                  }}
-                  transition={{ duration: prefersReduced ? 0.01 : 0.5, delay: isCurrent && !prefersReduced ? 0.07 : 0, ease: STUDIO_EASE }}
-                  className="font-editorial text-4xl sm:text-5xl lg:text-[3.75rem] xl:text-[4rem] font-semibold text-white tracking-tight leading-[1.06]"
-                >
-                  {slide.title}
-                </motion.h2>
+                {/* Editorial Headline: active slide is the visible primary H1 */}
+                {isCurrent ? (
+                  <motion.h1
+                    initial={false}
+                    animate={{
+                      opacity: 1,
+                      y: 0,
+                    }}
+                    transition={{ duration: prefersReduced ? 0.01 : 0.5, delay: !prefersReduced ? 0.07 : 0, ease: STUDIO_EASE }}
+                    className="font-editorial text-4xl sm:text-5xl lg:text-[3.75rem] xl:text-[4rem] font-semibold text-white tracking-tight leading-[1.06]"
+                  >
+                    <span className="sr-only">{companyName} — </span>
+                    {slide.title}
+                  </motion.h1>
+                ) : (
+                  <motion.p
+                    aria-hidden="true"
+                    initial={false}
+                    animate={{
+                      opacity: 0,
+                      y: prefersReduced ? 0 : 12,
+                    }}
+                    transition={{ duration: prefersReduced ? 0.01 : 0.5, ease: STUDIO_EASE }}
+                    className="font-editorial text-4xl sm:text-5xl lg:text-[3.75rem] xl:text-[4rem] font-semibold text-white tracking-tight leading-[1.06]"
+                  >
+                    {slide.title}
+                  </motion.p>
+                )}
 
                 {/* Supporting Description */}
                 <motion.p

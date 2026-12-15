@@ -758,7 +758,13 @@ export function ProductsSection() {
                     </div>
 
                     {/* Customer Order Form */}
-                    <form onSubmit={handleSubmitOrder} noValidate className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-5 space-y-4">
+                    <form
+                      onSubmit={handleSubmitOrder}
+                      noValidate
+                      toolname="submit_equipment_order"
+                      tooldescription="Submit an order or pickup reservation for cameras, microphones, tripods, and lenses in the Amani Studio Equipment Bag."
+                      className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-5 space-y-4"
+                    >
                       <h4 className="font-editorial text-lg font-semibold text-[var(--studio-ink)]">
                         Complete Order Request
                       </h4>

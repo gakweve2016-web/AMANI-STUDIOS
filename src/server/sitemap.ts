@@ -235,6 +235,7 @@ export function buildRobotsTxt(rawOrigin: string): string {
   return `User-agent: *
 Allow: /
 ${disallowLines}
+Content-Signal: search=yes, ai-input=yes, ai-train=no
 
 Sitemap: ${origin}/sitemap.xml
 `;

@@ -17,6 +17,8 @@ export interface StaticRouteDefinition {
 
 export const APP_ROUTES = {
   HOME: '/',
+  ABOUT: '/about',
+  CONTACT: '/contact',
   SERVICE_DETAIL: '/services/:slug',
   PRIVACY: '/privacy',
   TERMS: '/terms',
@@ -34,6 +36,20 @@ export const STATIC_ROUTE_DEFINITIONS: readonly StaticRouteDefinition[] = [
     indexable: true,
     changefreq: 'weekly',
     priority: '1.0',
+  },
+  {
+    path: APP_ROUTES.ABOUT,
+    label: 'About Us',
+    indexable: true,
+    changefreq: 'monthly',
+    priority: '0.8',
+  },
+  {
+    path: APP_ROUTES.CONTACT,
+    label: 'Contact Us',
+    indexable: true,
+    changefreq: 'monthly',
+    priority: '0.8',
   },
   {
     path: APP_ROUTES.PRIVACY,

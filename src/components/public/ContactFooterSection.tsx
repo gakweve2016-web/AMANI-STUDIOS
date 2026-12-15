@@ -14,6 +14,10 @@ import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { obtainFormToken, postProtectedFormJson } from '../../lib/formToken';
 import { getMediaObjectStyle, normalizeMediaFraming } from '../../lib/mediaFraming';
 import {
+  resolveStudioEmail,
+  resolveStudioPhone,
+} from '../../lib/studioIdentity';
+import {
   clampString,
   FIELD_LIMITS,
   isConfiguredContactValue,
@@ -114,8 +118,8 @@ export function ContactFooterSection() {
     }
   };
 
-  const hasEmail = isConfiguredContactValue(settings.contactEmail);
-  const hasPhone = isConfiguredContactValue(settings.contactPhone);
+  const studioEmail = resolveStudioEmail(settings);
+  const studioPhone = resolveStudioPhone(settings);
   const hasAddress = isConfiguredContactValue(settings.physicalAddress);
   const hasServiceArea = isConfiguredContactValue(settings.serviceArea);
   const whatsappDigits = isConfiguredContactValue(settings.whatsappNumber)
@@ -224,41 +228,38 @@ export function ContactFooterSection() {
               </ul>
             </div>
 
-            {/* Contact Details — strictly omit unconfigured placeholders */}
+            {/* Machine-Readable Contact Details */}
             <div className="lg:col-span-3 space-y-3">
               <h3 className="text-xs font-mono uppercase tracking-wider text-white">Studio Desk</h3>
-              {hasEmail || hasPhone || hasAddress ? (
-                <ul className="space-y-2 text-sm text-[#A8A29E]">
-                  {hasEmail && (
-                    <li className="break-all">
-                      <a
-                        href={`mailto:${settings.contactEmail.trim()}`}
-                        className="hover:text-white transition-colors"
-                      >
-                        {settings.contactEmail}
-                      </a>
-                    </li>
-                  )}
-                  {hasPhone && (
-                    <li>
-                      <a
-                        href={`tel:${settings.contactPhone.replace(/[^+\d]/g, '')}`}
-                        className="hover:text-white transition-colors"
-                      >
-                        {settings.contactPhone}
-                      </a>
-                    </li>
-                  )}
-                  {hasAddress && <li>{settings.physicalAddress}</li>}
-                  {hasServiceArea && (
-                    <li className="text-xs text-[#78716C]">Service Area: {settings.serviceArea}</li>
-                  )}
-                </ul>
-              ) : (
-                <p className="text-xs text-[#A8A29E] leading-relaxed">
-                  Reach our production desk using the booking form above.
-                </p>
-              )}
+              <ul className="space-y-2 text-sm text-[#A8A29E]">
+                <li className="break-all">
+                  <a
+                    href={`mailto:${studioEmail}`}
+                    className="hover:text-white transition-colors"
+                  >
+                    {studioEmail}
+                  </a>
+                </li>
+                {studioPhone && (
+                  <li>
+                    <a
+                      href={`tel:${studioPhone.replace(/[^+\d]/g, '')}`}
+                      className="hover:text-white transition-colors"
+                    >
+                      {studioPhone}
+                    </a>
+                  </li>
+                )}
+                {hasAddress && <li>{settings.physicalAddress}</li>}
+                {hasServiceArea && (
+                  <li className="text-xs text-[#78716C]">Service Area: {settings.serviceArea}</li>
+                )}
+                <li>
+                  <Link to="/contact" className="text-xs text-[#F59E0B] hover:underline">
+                    Direct Contact &amp; Inquiries →
+                  </Link>
+                </li>
+              </ul>
             </div>
 
             {/* Newsletter */}
@@ -287,6 +288,8 @@ export function ContactFooterSection() {
                     initial={prefersReduced ? false : { opacity: 0 }}
                     animate={{ opacity: 1 }}
                     onSubmit={handleNewsletterSubmit}
+                    toolname="subscribe_studio_newsletter"
+                    tooldescription="Subscribe an email address to Amani Studio seasonal production updates and dispatches."
                     className="space-y-2.5"
                   >
                     <input
@@ -342,6 +345,12 @@ export function ContactFooterSection() {
           <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#78716C]">
             <p>{settings.copyrightText}</p>
             <div className="flex flex-wrap items-center gap-6">
+              <Link to="/about" className="hover:text-white transition-colors duration-200">
+                About Us
+              </Link>
+              <Link to="/contact" className="hover:text-white transition-colors duration-200">
+                Contact Us
+              </Link>
               <Link to="/privacy" className="hover:text-white transition-colors duration-200">
                 Privacy Policy
               </Link>
