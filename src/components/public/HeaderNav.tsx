@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCms } from '../../context/CmsContext';
 import { useVerifiedMediaUrl } from '../../hooks/useVerifiedMediaUrl';
+import { getOptimizedImageSources } from '../../lib/imageOptimization';
 import { getMediaObjectStyle, normalizeMediaFraming } from '../../lib/mediaFraming';
 import { STUDIO_EASE } from '../MotionPrimitives';
 import { GoogleTranslator } from '../GoogleTranslator';
@@ -27,7 +28,9 @@ export function HeaderNav() {
     hasError: logoError,
     markLoaded: markLogoLoaded,
     markFailed: markLogoFailed,
-  } = useVerifiedMediaUrl(settings.logoUrl, 'image');
+  } = useVerifiedMediaUrl(settings.logoUrl, 'image', { deferUntilError: true });
+  const optimizedLogo = getOptimizedImageSources(verifiedLogoUrl, 'logo');
+  const headerLogoSrc = optimizedLogo.webpSrc || optimizedLogo.fallbackSrc;
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -182,10 +185,15 @@ export function HeaderNav() {
               }`}
               aria-hidden={!verifiedLogoUrl || logoError}
             >
-              {verifiedLogoUrl && !logoError ? (
+              {headerLogoSrc && !logoError ? (
                 <img
-                  src={verifiedLogoUrl}
+                  src={headerLogoSrc}
                   alt={`${settings.companyName || 'Amani Studio'} logo`}
+                  width={44}
+                  height={44}
+                  loading="eager"
+                  decoding="sync"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
                   onLoad={markLogoLoaded}
                   onError={markLogoFailed}

@@ -104,10 +104,12 @@ export function ProductsSection() {
     }
   }, [bag]);
 
-  // Pre-warm form anti-bot token when Equipment Shop section mounts
+  // Warm form anti-bot token only when customer opens the Equipment Bag checkout drawer
   useEffect(() => {
-    void obtainFormToken();
-  }, []);
+    if (bagOpen) {
+      void obtainFormToken();
+    }
+  }, [bagOpen]);
 
   // Close drawer with Escape
   useEffect(() => {
@@ -425,6 +427,11 @@ export function ProductsSection() {
                           src={product.imageUrl}
                           alt={product.altText || product.name}
                           framing={product.framing}
+                          lazy
+                          imageVariant="card"
+                          sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                          width={640}
+                          height={480}
                           className="w-full h-full"
                           imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500 ease-out"
                         />
@@ -683,6 +690,11 @@ export function ProductsSection() {
                               src={product.imageUrl}
                               alt={product.name}
                               framing={product.framing}
+                              lazy
+                              imageVariant="thumb"
+                              sizes="64px"
+                              width={64}
+                              height={64}
                               className="w-full h-full"
                             />
                           </div>

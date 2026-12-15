@@ -61,6 +61,13 @@ import {
   validateAndNormalizeBookingPayload,
 } from '../src/server/bookingNotifications.ts';
 import { DEFAULT_SITE_SETTINGS as SITE_DEFAULTS } from '../src/lib/seedData.ts';
+import {
+  getOptimizedImageSources,
+  getPreferredPreloadUrl,
+  isBundledStaticImage,
+  resolveGridThumbnailUrl,
+} from '../src/lib/imageOptimization.ts';
+import { createResponseCompressionMiddleware } from '../src/server/compression.ts';
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -1005,4 +1012,122 @@ test('Agent-readiness: robots Content-Signal, Link header, llms.txt, Markdown ne
   assert.equal(footerSrc.includes('<motion.form'), false);
   assert.ok(footerSrc.includes('toolname="subscribe_studio_newsletter"'));
   assert.ok(footerSrc.includes('name="email"'));
+});
+
+test('Performance optimization: WebP srcset variants, gallery thumbnails, SSR logo preload + bootstrap, and zlib response compression', async () => {
+  const zlib = await import('node:zlib');
+  const rootDir = path.resolve(import.meta.dirname, '..');
+
+  // 1. Bundled static images map to .webp and -w640.webp while preserving Hostinger /uploads URLs verbatim
+  const heroJpg = '/src/assets/images/hero_photography_studio_1795005474325.jpg';
+  assert.equal(isBundledStaticImage(heroJpg), true);
+  assert.equal(isBundledStaticImage('/uploads/media/branding/logo.png'), false);
+
+  const heroSources = getOptimizedImageSources(heroJpg, 'hero');
+  assert.equal(heroSources.isBundledStatic, true);
+  assert.equal(heroSources.webpSrc, '/src/assets/images/hero_photography_studio_1795005474325.webp');
+  assert.equal(
+    heroSources.webpSrcSet,
+    '/src/assets/images/hero_photography_studio_1795005474325-w640.webp 640w, /src/assets/images/hero_photography_studio_1795005474325.webp 1600w'
+  );
+  assert.equal(heroSources.fallbackSrc, heroJpg);
+
+  const thumbUrl = resolveGridThumbnailUrl(heroJpg);
+  assert.equal(thumbUrl, '/src/assets/images/hero_photography_studio_1795005474325-w640.webp');
+  assert.equal(
+    resolveGridThumbnailUrl('/uploads/media/gallery/full.jpg', '/uploads/media/gallery/thumb.webp'),
+    '/uploads/media/gallery/thumb.webp'
+  );
+  assert.equal(
+    getPreferredPreloadUrl('/uploads/media/branding/1797_logo.png', 'logo'),
+    '/uploads/media/branding/1797_logo.png'
+  );
+
+  // 2. SSR injects logo preload, hero LCP preload, and XSS-escaped __AMANI_BOOTSTRAP__ on public routes only
+  const rawHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const ssrWithLogo = buildSeoHtmlInjection(
+    rawHtml,
+    '/',
+    'https://amanistudios.live',
+    {
+      ...DEFAULT_SITE_SETTINGS,
+      logoUrl: '/uploads/media/branding/amani_logo.png',
+      companyName: 'Amani </script><script>alert(1)</script> Studio',
+    },
+    DEFAULT_SERVICES,
+    DEFAULT_PRODUCTS
+  );
+  assert.ok(
+    ssrWithLogo.html.includes(
+      '<link rel="preload" as="image" href="/uploads/media/branding/amani_logo.png" fetchpriority="high" />'
+    )
+  );
+  assert.ok(
+    ssrWithLogo.html.includes(
+      '<link rel="preload" as="image" href="/src/assets/images/hero_photography_studio_1795005474325.webp" fetchpriority="high" />'
+    )
+  );
+  assert.ok(ssrWithLogo.html.includes('window.__AMANI_BOOTSTRAP__='));
+  assert.equal(ssrWithLogo.html.includes('</script><script>alert(1)</script>'), false);
+
+  const ssrAdmin = buildSeoHtmlInjection(
+    rawHtml,
+    '/admin',
+    'https://amanistudios.live',
+    {
+      ...DEFAULT_SITE_SETTINGS,
+      logoUrl: '/uploads/media/branding/amani_logo.png',
+    },
+    DEFAULT_SERVICES,
+    DEFAULT_PRODUCTS
+  );
+  assert.equal(ssrAdmin.html.includes('window.__AMANI_BOOTSTRAP__='), false);
+  assert.equal(ssrAdmin.html.includes('rel="preload" as="image"'), false);
+
+  // 3. Built-in response compression middleware compresses >= 1024-byte payloads cleanly with br/gzip
+  const mw = createResponseCompressionMiddleware();
+  const largeHtml = '<!doctype html><html><body>' + 'Amani Studio '.repeat(200) + '</body></html>';
+  let sentBuffer: Buffer | null = null;
+  const mockHeaders: Record<string, string> = { 'content-type': 'text/html; charset=utf-8' };
+  const fakeReq = {
+    method: 'GET',
+    headers: { 'accept-encoding': 'gzip, deflate, br' },
+  } as unknown as Request;
+  const fakeRes = {
+    headersSent: false,
+    statusCode: 200,
+    setHeader(name: string, val: string) {
+      mockHeaders[name.toLowerCase()] = val;
+      return fakeRes;
+    },
+    getHeader(name: string) {
+      return mockHeaders[name.toLowerCase()];
+    },
+    removeHeader(name: string) {
+      delete mockHeaders[name.toLowerCase()];
+    },
+    vary(field: string) {
+      mockHeaders.vary = field;
+      return fakeRes;
+    },
+    type(val: string) {
+      mockHeaders['content-type'] = val;
+      return fakeRes;
+    },
+    send(body: unknown) {
+      sentBuffer = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
+      return fakeRes;
+    },
+    end(chunk?: unknown) {
+      sentBuffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk || ''));
+      return fakeRes;
+    },
+  } as unknown as Response;
+
+  mw(fakeReq, fakeRes, (() => undefined) as NextFunction);
+  fakeRes.send(largeHtml);
+  assert.equal(mockHeaders['content-encoding'], 'br');
+  assert.equal(mockHeaders.vary, 'Accept-Encoding');
+  assert.ok(sentBuffer !== null && (sentBuffer as Buffer).byteLength < Buffer.byteLength(largeHtml));
+  assert.equal(zlib.brotliDecompressSync(sentBuffer as Buffer).toString('utf8'), largeHtml);
 });

@@ -31,7 +31,8 @@ export function SeoHeadSync({
 }: SeoHeadSyncProps) {
   const { resolvedUrl: verifiedFaviconUrl, hasError: faviconError } = useVerifiedMediaUrl(
     faviconUrl,
-    'image'
+    'image',
+    { deferUntilError: true }
   );
 
   useEffect(() => {

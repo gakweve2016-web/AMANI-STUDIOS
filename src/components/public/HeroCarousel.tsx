@@ -21,22 +21,49 @@ export function HeroCarousel() {
 
   const slideCount = displaySlides.length;
   const safeIndex = slideCount > 0 ? activeIndex % slideCount : 0;
+  const [mountedSlides, setMountedSlides] = useState<number[]>([0]);
   const intervalMs = Math.max(4000, Math.min(20000, settings.heroIntervalMs || 6500));
   const isPaused = hovered || userPaused || Boolean(prefersReduced);
 
-  const goToSlide = useCallback((nextIdx: number) => {
-    setActiveIndex(nextIdx);
+  const ensureSlideMounted = useCallback((idx: number) => {
+    setMountedSlides((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
   }, []);
+
+  useEffect(() => {
+    ensureSlideMounted(safeIndex);
+  }, [safeIndex, ensureSlideMounted]);
+
+  useEffect(() => {
+    if (slideCount <= 1) return;
+    const nextIdx = (safeIndex + 1) % slideCount;
+    const timer = window.setTimeout(() => {
+      ensureSlideMounted(nextIdx);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [safeIndex, slideCount, ensureSlideMounted]);
+
+  const goToSlide = useCallback((nextIdx: number) => {
+    ensureSlideMounted(nextIdx);
+    setActiveIndex(nextIdx);
+  }, [ensureSlideMounted]);
 
   const goNext = useCallback(() => {
     if (slideCount <= 1) return;
-    setActiveIndex((prev) => (prev + 1) % slideCount);
-  }, [slideCount]);
+    setActiveIndex((prev) => {
+      const next = (prev + 1) % slideCount;
+      ensureSlideMounted(next);
+      return next;
+    });
+  }, [slideCount, ensureSlideMounted]);
 
   const goPrev = useCallback(() => {
     if (slideCount <= 1) return;
-    setActiveIndex((prev) => (prev - 1 + slideCount) % slideCount);
-  }, [slideCount]);
+    setActiveIndex((prev) => {
+      const next = (prev - 1 + slideCount) % slideCount;
+      ensureSlideMounted(next);
+      return next;
+    });
+  }, [slideCount, ensureSlideMounted]);
 
   useEffect(() => {
     if (isPaused || slideCount <= 1) return;
@@ -104,6 +131,7 @@ export function HeroCarousel() {
       {/* Background Photographic Reel with Ken Burns Drift & Crossfade */}
       {displaySlides.map((slide, idx) => {
         const isCurrent = idx === safeIndex;
+        const shouldMount = isCurrent || mountedSlides.includes(idx);
         const panOffset = idx % 2 === 0 ? -12 : 12;
 
         return (
@@ -137,15 +165,22 @@ export function HeroCarousel() {
               }}
               className="w-full h-full will-change-transform"
             >
-              <MediaFrame
-                src={slide.imageUrl}
-                alt={slide.altText || slide.title}
-                framing={slide.framing}
-                priority={idx === 0 || idx === safeIndex}
-                lazy={!(idx === 0 || idx === safeIndex || idx === (safeIndex + 1) % slideCount)}
-                className="w-full h-full"
-                imgClassName="w-full h-full object-cover object-center"
-              />
+              {shouldMount && (
+                <MediaFrame
+                  src={slide.imageUrl}
+                  alt={slide.altText || slide.title}
+                  framing={slide.framing}
+                  priority={isCurrent}
+                  lazy={!isCurrent}
+                  fetchPriority={isCurrent ? 'high' : 'low'}
+                  imageVariant="hero"
+                  sizes="100vw"
+                  width={1376}
+                  height={768}
+                  className="w-full h-full"
+                  imgClassName="w-full h-full object-cover object-center"
+                />
+              )}
             </motion.div>
 
             {/* Measured Directional Scrims: keep left typography sharp while framing the 3D camera on the right */}
@@ -406,7 +441,11 @@ export function HeroCarousel() {
                       src={slide.imageUrl}
                       alt={slide.altText || slide.title}
                       framing={slide.framing}
-                      lazy={false}
+                      lazy
+                      imageVariant="thumb"
+                      sizes="180px"
+                      width={180}
+                      height={101}
                       className="w-full h-full"
                       imgClassName={`w-full h-full object-cover transition-transform duration-500 ease-out ${
                         active ? 'scale-105' : 'group-hover:scale-105 opacity-80 group-hover:opacity-100'

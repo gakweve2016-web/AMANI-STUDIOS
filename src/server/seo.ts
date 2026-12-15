@@ -1,7 +1,17 @@
 import fs from 'fs';
 import path from 'path';
+import { getPreferredPreloadUrl } from '../lib/imageOptimization';
 import { APP_ROUTES, getServiceDetailPath } from '../lib/routes';
-import { DEFAULT_PRODUCTS, DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from '../lib/seedData';
+import {
+  DEFAULT_GALLERY,
+  DEFAULT_HERO_SLIDES,
+  DEFAULT_OFFERS,
+  DEFAULT_PRODUCTS,
+  DEFAULT_SERVICES,
+  DEFAULT_SITE_SETTINGS,
+  DEFAULT_TEAM,
+  DEFAULT_TESTIMONIALS,
+} from '../lib/seedData';
 import {
   STUDIO_FAQS,
   resolveSocialProfileUrls,
@@ -10,7 +20,16 @@ import {
   resolveStudioPhone,
 } from '../lib/studioIdentity';
 import { isConfiguredContactValue } from '../lib/validation';
-import type { ProductItem, ServiceItem, SiteSettings } from '../types/cms';
+import type {
+  GalleryItem,
+  HeroSlide,
+  ProductItem,
+  PromotionalOffer,
+  ServiceItem,
+  SiteSettings,
+  TeamMember,
+  TestimonialItem,
+} from '../types/cms';
 
 interface FirebaseConfigFile {
   projectId: string;
@@ -65,28 +84,75 @@ function decodeFirestoreDoc(doc: { name: string; fields?: Record<string, Firesto
   return result;
 }
 
-let cachedData: {
-  expiresAt: number;
+export interface PublicCmsCacheData {
   settings: SiteSettings;
+  heroSlides: HeroSlide[];
   services: ServiceItem[];
+  offers: PromotionalOffer[];
   products: ProductItem[];
-} | null = null;
+  team: TeamMember[];
+  gallery: GalleryItem[];
+  testimonials: TestimonialItem[];
+  isSeeded: boolean;
+  generatedAt: number;
+}
+
+const PUBLIC_CMS_CACHE_TTL_MS = 60_000;
+
+let cachedData: (PublicCmsCacheData & { expiresAt: number }) | null = null;
 
 export function invalidateSeoCache() {
   cachedData = null;
 }
 
-export async function getPublicCmsForSeo(): Promise<{
-  settings: SiteSettings;
-  services: ServiceItem[];
-  products: ProductItem[];
-}> {
+async function queryPublicCollection<T extends { order?: number }>(
+  base: string,
+  apiKey: string,
+  collectionId: string
+): Promise<T[] | null> {
+  try {
+    const res = await fetch(`${base}:runQuery?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          limit: 100,
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const rawRows = (await res.json()) as Array<{
+      document?: { name: string; fields?: Record<string, FirestoreValue> };
+    }>;
+    const docs = Array.isArray(rawRows)
+      ? rawRows
+          .map((row) => row.document)
+          .filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
+      : [];
+    if (docs.length === 0) return [];
+    return docs
+      .map((d) => decodeFirestoreDoc(d) as unknown as T)
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  } catch {
+    return null;
+  }
+}
+
+export async function getPublicCmsForSeo(): Promise<PublicCmsCacheData> {
   const now = Date.now();
   if (cachedData && now < cachedData.expiresAt) {
     return {
       settings: cachedData.settings,
+      heroSlides: cachedData.heroSlides,
       services: cachedData.services,
+      offers: cachedData.offers,
       products: cachedData.products,
+      team: cachedData.team,
+      gallery: cachedData.gallery,
+      testimonials: cachedData.testimonials,
+      isSeeded: cachedData.isSeeded,
+      generatedAt: cachedData.generatedAt,
     };
   }
 
@@ -94,47 +160,57 @@ export async function getPublicCmsForSeo(): Promise<{
   if (!cfg || !cfg.projectId || cfg.projectId === 'remixed-project-id') {
     return {
       settings: DEFAULT_SITE_SETTINGS,
+      heroSlides: DEFAULT_HERO_SLIDES,
       services: DEFAULT_SERVICES,
+      offers: DEFAULT_OFFERS,
       products: DEFAULT_PRODUCTS,
+      team: DEFAULT_TEAM,
+      gallery: DEFAULT_GALLERY,
+      testimonials: DEFAULT_TESTIMONIALS,
+      isSeeded: false,
+      generatedAt: now,
     };
   }
 
   const base = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId || '(default)'}/documents`;
   let settings: SiteSettings = DEFAULT_SITE_SETTINGS;
+  let heroSlides: HeroSlide[] = DEFAULT_HERO_SLIDES;
   let services: ServiceItem[] = DEFAULT_SERVICES;
+  let offers: PromotionalOffer[] = DEFAULT_OFFERS;
   let products: ProductItem[] = DEFAULT_PRODUCTS;
+  let team: TeamMember[] = DEFAULT_TEAM;
+  let gallery: GalleryItem[] = DEFAULT_GALLERY;
+  let testimonials: TestimonialItem[] = DEFAULT_TESTIMONIALS;
+  let isSeeded = false;
 
   try {
-    const [settingsRes, servicesRes, productsRes] = await Promise.all([
-      fetch(`${base}/site_settings/main?key=${encodeURIComponent(cfg.apiKey)}`),
-      fetch(`${base}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'services' }],
-            limit: 100,
-          },
-        }),
-      }),
-      fetch(`${base}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'products' }],
-            limit: 100,
-          },
-        }),
-      }),
+    const [
+      settingsRes,
+      rawSlides,
+      rawServices,
+      rawOffers,
+      rawProducts,
+      rawTeam,
+      rawGallery,
+      rawTestimonials,
+    ] = await Promise.all([
+      fetch(`${base}/site_settings/main?key=${encodeURIComponent(cfg.apiKey)}`).catch(() => null),
+      queryPublicCollection<HeroSlide>(base, cfg.apiKey, 'hero_slides'),
+      queryPublicCollection<ServiceItem>(base, cfg.apiKey, 'services'),
+      queryPublicCollection<PromotionalOffer>(base, cfg.apiKey, 'offers'),
+      queryPublicCollection<ProductItem>(base, cfg.apiKey, 'products'),
+      queryPublicCollection<TeamMember>(base, cfg.apiKey, 'team_members'),
+      queryPublicCollection<GalleryItem>(base, cfg.apiKey, 'gallery_items'),
+      queryPublicCollection<TestimonialItem>(base, cfg.apiKey, 'testimonials'),
     ]);
 
-    if (settingsRes.ok) {
+    if (settingsRes && settingsRes.ok) {
       const rawSettings = (await settingsRes.json()) as {
         name: string;
         fields?: Record<string, FirestoreValue>;
       };
       if (rawSettings.fields) {
+        isSeeded = true;
         settings = {
           ...DEFAULT_SITE_SETTINGS,
           ...(decodeFirestoreDoc(rawSettings) as Partial<SiteSettings>),
@@ -142,69 +218,93 @@ export async function getPublicCmsForSeo(): Promise<{
       }
     }
 
-    if (servicesRes.ok) {
-      const rawRows = (await servicesRes.json()) as Array<{
-        document?: { name: string; fields?: Record<string, FirestoreValue> };
-      }>;
-      const docs = Array.isArray(rawRows)
-        ? rawRows
-            .map((row) => row.document)
-            .filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
-        : [];
-      if (docs.length > 0) {
-        services = docs
-          .map((d) => decodeFirestoreDoc(d) as unknown as ServiceItem)
-          .filter((s) => s.published !== false)
-          .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-
-        const decodedDocs = docs.map((d) => decodeFirestoreDoc(d) as unknown as ServiceItem);
-        const existingIds = new Set(decodedDocs.map((s) => s.id));
-        const existingSlugs = new Set(decodedDocs.map((s) => s.slug));
-
-        const missingBuiltIn = DEFAULT_SERVICES.filter(
-          (def) =>
-            (def.id === 'svc_livestreaming' ||
-              def.id === 'svc_promotional_materials' ||
-              def.id === 'svc_ai_content') &&
-            !existingIds.has(def.id) &&
-            !existingSlugs.has(def.slug)
-        );
-        if (missingBuiltIn.length > 0) {
-          services = [...services, ...missingBuiltIn].sort(
-            (a, b) => (a.order ?? 99) - (b.order ?? 99)
-          );
+    if (rawSlides && rawSlides.length > 0) {
+      const defaultSlide6 = DEFAULT_HERO_SLIDES.find((s) => s.id === 'slide_6');
+      heroSlides = rawSlides.map((slide) => {
+        if (
+          slide.id === 'slide_6' &&
+          defaultSlide6 &&
+          slide.imageUrl === '/src/assets/images/offer_sound_events_1795005477102.jpg'
+        ) {
+          return {
+            ...slide,
+            mediaId: defaultSlide6.mediaId,
+            imageUrl: defaultSlide6.imageUrl,
+            altText: defaultSlide6.altText,
+          };
         }
-      }
+        return slide;
+      });
     }
 
-    if (productsRes.ok) {
-      const rawProductRows = (await productsRes.json()) as Array<{
-        document?: { name: string; fields?: Record<string, FirestoreValue> };
-      }>;
-      const productDocs = Array.isArray(rawProductRows)
-        ? rawProductRows
-            .map((row) => row.document)
-            .filter((d): d is { name: string; fields?: Record<string, FirestoreValue> } => Boolean(d))
-        : [];
-      if (productDocs.length > 0) {
-        products = productDocs
-          .map((d) => decodeFirestoreDoc(d) as unknown as ProductItem)
-          .filter((p) => p.published !== false)
-          .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-      }
+    if (rawServices && rawServices.length > 0) {
+      const published = rawServices.filter((s) => s.published !== false);
+      const existingIds = new Set(rawServices.map((s) => s.id));
+      const existingSlugs = new Set(rawServices.map((s) => s.slug));
+
+      const missingBuiltIn = DEFAULT_SERVICES.filter(
+        (def) =>
+          (def.id === 'svc_livestreaming' ||
+            def.id === 'svc_promotional_materials' ||
+            def.id === 'svc_ai_content') &&
+          !existingIds.has(def.id) &&
+          !existingSlugs.has(def.slug)
+      );
+      services =
+        missingBuiltIn.length > 0
+          ? [...published, ...missingBuiltIn].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+          : published;
+    }
+
+    if (rawOffers && rawOffers.length > 0) {
+      offers = rawOffers;
+    }
+
+    if (rawProducts && rawProducts.length > 0) {
+      products = rawProducts.filter((p) => p.published !== false);
+    }
+
+    if (rawTeam && rawTeam.length > 0) {
+      team = rawTeam;
+    }
+
+    if (rawGallery && rawGallery.length > 0) {
+      gallery = rawGallery;
+    }
+
+    if (rawTestimonials && rawTestimonials.length > 0) {
+      testimonials = rawTestimonials;
     }
   } catch {
     // Fallback gracefully to defaults if network/database unavailable during startup
   }
 
   cachedData = {
-    expiresAt: now + 15_000,
+    expiresAt: now + PUBLIC_CMS_CACHE_TTL_MS,
     settings,
+    heroSlides,
     services,
+    offers,
     products,
+    team,
+    gallery,
+    testimonials,
+    isSeeded,
+    generatedAt: now,
   };
 
-  return { settings, services, products };
+  return {
+    settings,
+    heroSlides,
+    services,
+    offers,
+    products,
+    team,
+    gallery,
+    testimonials,
+    isSeeded,
+    generatedAt: now,
+  };
 }
 
 export function escapeAttr(str: string): string {
@@ -246,7 +346,8 @@ export function buildSeoHtmlInjection(
   originUrl: string,
   settings: SiteSettings,
   services: ServiceItem[],
-  products: ProductItem[] = DEFAULT_PRODUCTS
+  products: ProductItem[] = DEFAULT_PRODUCTS,
+  bootstrapData?: Partial<PublicCmsCacheData>
 ): { html: string; statusCode: number } {
   const cleanPath = (reqPath.split('?')[0] || '/').replace(/\/+$/, '') || '/';
   const canonicalUrl = `${originUrl}${cleanPath === '/' ? '' : cleanPath}`;
@@ -401,6 +502,7 @@ export function buildSeoHtmlInjection(
   };
 
   let jsonLd: Record<string, unknown> | null = null;
+  const isAdminRoute = cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/');
 
   if (cleanPath === '/' || cleanPath === '') {
     jsonLd = {
@@ -562,7 +664,7 @@ export function buildSeoHtmlInjection(
         },
       ],
     };
-  } else if (cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/')) {
+  } else if (isAdminRoute) {
     pageTitle = `Admin Dashboard | ${company}`;
     pageDesc = `Protected administrator workspace for ${company}.`;
     robotsContent = 'noindex, nofollow';
@@ -602,7 +704,29 @@ export function buildSeoHtmlInjection(
     );
   }
 
+  // Preload official studio logo and homepage above-the-fold hero LCP image so browser fetches them at t=0
+  const preloadLines: string[] = [];
+  if (!isAdminRoute && isSafeSeoAssetUrl(settings.logoUrl)) {
+    const logoHref = getPreferredPreloadUrl(settings.logoUrl, 'logo');
+    preloadLines.push(
+      `<link rel="preload" as="image" href="${escapeAttr(logoHref)}" fetchpriority="high" />`
+    );
+  }
+  if (!isAdminRoute && (cleanPath === '/' || cleanPath === '')) {
+    const activeSlides = (bootstrapData?.heroSlides || DEFAULT_HERO_SLIDES)
+      .filter((s) => s.active !== false)
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    const firstHeroUrl = activeSlides[0]?.imageUrl;
+    if (isSafeSeoAssetUrl(firstHeroUrl)) {
+      const preferredHero = getPreferredPreloadUrl(firstHeroUrl, 'hero');
+      preloadLines.push(
+        `<link rel="preload" as="image" href="${escapeAttr(preferredHero)}" fetchpriority="high" />`
+      );
+    }
+  }
+
   const extraMetaLines = [
+    ...preloadLines,
     `<link rel="canonical" href="${escapeAttr(canonicalUrl)}" />`,
     `<link rel="alternate" type="text/markdown" title="LLMs.txt" href="${escapeAttr(`${originUrl}/llms.txt`)}" />`,
     `<link rel="service-desc" type="application/json" title="MCP Server Card" href="${escapeAttr(`${originUrl}/.well-known/mcp/server-card.json`)}" />`,
@@ -628,6 +752,25 @@ export function buildSeoHtmlInjection(
     ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>`
     : '';
 
+  const bootstrapPayloadObj = !isAdminRoute
+    ? {
+        settings,
+        heroSlides: bootstrapData?.heroSlides || DEFAULT_HERO_SLIDES,
+        services,
+        offers: bootstrapData?.offers || DEFAULT_OFFERS,
+        products,
+        team: bootstrapData?.team || DEFAULT_TEAM,
+        gallery: bootstrapData?.gallery || DEFAULT_GALLERY,
+        testimonials: bootstrapData?.testimonials || DEFAULT_TESTIMONIALS,
+        isSeeded: Boolean(bootstrapData?.isSeeded),
+        generatedAt: bootstrapData?.generatedAt || Date.now(),
+      }
+    : null;
+
+  const bootstrapScript = bootstrapPayloadObj
+    ? `\n    <script>window.__AMANI_BOOTSTRAP__=${JSON.stringify(bootstrapPayloadObj).replace(/</g, '\\u003c')};</script>`
+    : '';
+
   // Semantic pre-hydration HTML inside <div id="root"> ensures static HTML readers and
   // automated crawlers observe heading hierarchy, contact links, and business/legal links immediately.
   // React replaces <div id="root"> on mount without affecting interactive layout or styling.
@@ -639,12 +782,12 @@ export function buildSeoHtmlInjection(
     .join('');
 
   const ssrFallbackHtml =
-    cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/')
+    isAdminRoute
       ? `<main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p></main>`
       : `<header><nav aria-label="Studio Navigation"><a href="/">Home</a> <a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></nav></header><main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p><h2>Production Services</h2><ul>${serviceLinksHtml}</ul><h2>Studio Contact</h2><p>Email: <a href="mailto:${escapeAttr(studioEmail)}">${escapeHtmlText(studioEmail)}</a>${studioPhone ? ` · Phone: <a href="tel:${escapeAttr(studioPhone.replace(/[^+\d]/g, ''))}">${escapeHtmlText(studioPhone)}</a>` : ''} · Location: ${escapeHtmlText(studioAddress.formatted)}</p></main><footer><a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></footer>`;
 
   out = out.replace('<!--SSR_META-->', extraMetaLines);
-  out = out.replace('<!--SSR_JSONLD-->', jsonLdScript);
+  out = out.replace('<!--SSR_JSONLD-->', `${jsonLdScript}${bootstrapScript}`);
   out = out.replace('<div id="root"></div>', `<div id="root">${ssrFallbackHtml}</div>`);
 
   return { html: out, statusCode };

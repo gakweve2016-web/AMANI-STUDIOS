@@ -3,6 +3,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, Film, Maximize2, Play, X } from 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useCms } from '../../context/CmsContext';
 import { useVerifiedMediaUrl } from '../../hooks/useVerifiedMediaUrl';
+import { getOptimizedImageSources, resolveGridThumbnailUrl } from '../../lib/imageOptimization';
 import { getAspectClassForOrientation } from '../../lib/mediaFraming';
 import { extractYouTubeVideoId, getYouTubeEmbedUrl, getYouTubeThumbnailUrl, isYouTubeUrl } from '../../lib/youtube';
 import type { GalleryItem } from '../../types/cms';
@@ -109,7 +110,10 @@ export function GallerySection() {
     markLoaded: markLightboxLoaded,
     markFailed: markLightboxFailed,
     retry: retryLightbox,
-  } = useVerifiedMediaUrl(activeItem?.imageUrl, activeItem?.mediaType || 'image');
+  } = useVerifiedMediaUrl(activeItem?.imageUrl, activeItem?.mediaType || 'image', {
+    deferUntilError: true,
+  });
+  const lightboxOptimized = getOptimizedImageSources(verifiedLightboxUrl, 'full');
 
   const stepLightbox = (dir: 1 | -1) => {
     if (lightboxIndex === null || filteredItems.length === 0) return;
@@ -245,6 +249,11 @@ export function GallerySection() {
                         alt={item.altText || item.title}
                         mediaType="image"
                         framing={item.framing}
+                        lazy
+                        imageVariant="thumb"
+                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                        width={640}
+                        height={480}
                         className="w-full h-full"
                         imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500 ease-out"
                       />
@@ -258,10 +267,15 @@ export function GallerySection() {
                     )
                   ) : (
                     <MediaFrame
-                      src={item.imageUrl}
+                      src={resolveGridThumbnailUrl(item.imageUrl, item.thumbnailUrl)}
                       alt={item.altText || item.title}
                       mediaType="image"
                       framing={item.framing}
+                      lazy
+                      imageVariant="thumb"
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                      width={640}
+                      height={480}
                       className="w-full h-full"
                       imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500 ease-out"
                     />
@@ -415,10 +429,28 @@ export function GallerySection() {
                           className="max-h-[70vh] max-w-full border border-white/15"
                         />
                       )
+                    ) : lightboxOptimized.isBundledStatic && lightboxOptimized.webpSrcSet ? (
+                      <picture className="contents">
+                        <source
+                          type="image/webp"
+                          srcSet={lightboxOptimized.webpSrcSet}
+                          sizes="90vw"
+                        />
+                        <img
+                          src={lightboxOptimized.fallbackSrc}
+                          alt={activeItem.altText || activeItem.title}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onLoad={markLightboxLoaded}
+                          onError={markLightboxFailed}
+                          className="max-h-[70vh] max-w-full object-contain border border-white/15"
+                        />
+                      </picture>
                     ) : (
                       <img
                         src={verifiedLightboxUrl}
                         alt={activeItem.altText || activeItem.title}
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onLoad={markLightboxLoaded}
                         onError={markLightboxFailed}

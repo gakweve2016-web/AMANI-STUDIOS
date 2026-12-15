@@ -247,7 +247,7 @@ export function useVerifiedMediaUrl(
   const normalizedUrl = url?.trim() || undefined;
   const isExternalYouTube = Boolean(normalizedUrl && mediaType === 'video' && isYouTubeUrl(normalizedUrl));
   const localUpload = isLocalUploadUrl(normalizedUrl);
-  const deferProbe = isExternalYouTube || (Boolean(options?.deferUntilError) && !localUpload);
+  const deferProbe = isExternalYouTube || Boolean(options?.deferUntilError);
   const [probeState, setProbeState] = useState<{
     targetUrl: string | undefined;
     mediaType: 'image' | 'video';

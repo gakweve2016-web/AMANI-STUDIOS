@@ -86,6 +86,11 @@ export function TeamTestimonialsSection() {
                           src={member.imageUrl}
                           alt={member.altText || member.name}
                           framing={member.framing}
+                          lazy
+                          imageVariant="thumb"
+                          sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                          width={640}
+                          height={640}
                           className="w-full h-full"
                           imgClassName="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500 ease-out"
                         />

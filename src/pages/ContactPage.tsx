@@ -44,7 +44,6 @@ export function ContactPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    void obtainFormToken();
   }, []);
 
   const company = settings.companyName || 'Amani Studio';
@@ -291,6 +290,8 @@ export function ContactPage() {
               ) : (
                 <form
                   onSubmit={handleSubmit}
+                  onFocusCapture={() => void obtainFormToken()}
+                  onPointerDown={() => void obtainFormToken()}
                   noValidate
                   toolname="send_contact_inquiry"
                   tooldescription="Send a direct contact message or general production inquiry to Amani Studio."

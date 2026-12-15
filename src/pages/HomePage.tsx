@@ -1,19 +1,62 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useLocation } from 'react-router-dom';
 import { SectionTransitionBridge } from '../components/MotionPrimitives';
 import { SeoHeadSync } from '../components/SeoHeadSync';
-import { AboutSocialSection } from '../components/public/AboutSocialSection';
-import { BookingSection } from '../components/public/BookingSection';
-import { ContactFooterSection } from '../components/public/ContactFooterSection';
-import { GallerySection } from '../components/public/GallerySection';
 import { HeaderNav } from '../components/public/HeaderNav';
 import { HeroCarousel } from '../components/public/HeroCarousel';
-import { OffersSection } from '../components/public/OffersSection';
-import { ProductsSection } from '../components/public/ProductsSection';
-import { ServicesSection } from '../components/public/ServicesSection';
-import { TeamTestimonialsSection } from '../components/public/TeamTestimonialsSection';
 import { useCms } from '../context/CmsContext';
+
+const AboutSocialSection = lazy(() =>
+  import('../components/public/AboutSocialSection').then((m) => ({
+    default: m.AboutSocialSection,
+  }))
+);
+const ServicesSection = lazy(() =>
+  import('../components/public/ServicesSection').then((m) => ({
+    default: m.ServicesSection,
+  }))
+);
+const OffersSection = lazy(() =>
+  import('../components/public/OffersSection').then((m) => ({
+    default: m.OffersSection,
+  }))
+);
+const ProductsSection = lazy(() =>
+  import('../components/public/ProductsSection').then((m) => ({
+    default: m.ProductsSection,
+  }))
+);
+const GallerySection = lazy(() =>
+  import('../components/public/GallerySection').then((m) => ({
+    default: m.GallerySection,
+  }))
+);
+const BookingSection = lazy(() =>
+  import('../components/public/BookingSection').then((m) => ({
+    default: m.BookingSection,
+  }))
+);
+const TeamTestimonialsSection = lazy(() =>
+  import('../components/public/TeamTestimonialsSection').then((m) => ({
+    default: m.TeamTestimonialsSection,
+  }))
+);
+const ContactFooterSection = lazy(() =>
+  import('../components/public/ContactFooterSection').then((m) => ({
+    default: m.ContactFooterSection,
+  }))
+);
+
+function SectionSkeleton({
+  id,
+  className = 'min-h-[420px] bg-[var(--studio-canvas)]',
+}: {
+  id?: string;
+  className?: string;
+}) {
+  return <section id={id} aria-hidden="true" className={className} />;
+}
 
 export function HomePage() {
   const { settings } = useCms();
@@ -50,10 +93,46 @@ export function HomePage() {
           darkToColor="#0E0E10"
           heightClass="h-14 sm:h-20"
         />
-        <AboutSocialSection />
-        <ServicesSection />
-        <OffersSection />
-        <ProductsSection />
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="about"
+              className="min-h-[540px] bg-[#F8F7F4] dark:bg-[var(--studio-canvas)]"
+            />
+          }
+        >
+          <AboutSocialSection />
+        </Suspense>
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="services"
+              className="min-h-[620px] bg-[#F8F7F4] dark:bg-[var(--studio-canvas)]"
+            />
+          }
+        >
+          <ServicesSection />
+        </Suspense>
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="offers"
+              className="min-h-[420px] bg-[#EFECE6] dark:bg-[var(--studio-canvas)]"
+            />
+          }
+        >
+          <OffersSection />
+        </Suspense>
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="products"
+              className="min-h-[480px] bg-[#F8F7F4] dark:bg-[var(--studio-canvas)]"
+            />
+          }
+        >
+          <ProductsSection />
+        </Suspense>
         <SectionTransitionBridge
           fromColor="#EFECE6"
           toColor="#0E0E10"
@@ -61,7 +140,9 @@ export function HomePage() {
           darkToColor="#0E0E10"
           heightClass="h-16 sm:h-24"
         />
-        <GallerySection />
+        <Suspense fallback={<SectionSkeleton id="gallery" className="min-h-[640px] bg-[#0E0E10]" />}>
+          <GallerySection />
+        </Suspense>
         <SectionTransitionBridge
           fromColor="#0E0E10"
           toColor="#FFFFFF"
@@ -69,8 +150,26 @@ export function HomePage() {
           darkToColor="#18181B"
           heightClass="h-20 sm:h-28"
         />
-        <BookingSection />
-        <TeamTestimonialsSection />
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="booking"
+              className="min-h-[640px] bg-white dark:bg-[#18181B]"
+            />
+          }
+        >
+          <BookingSection />
+        </Suspense>
+        <Suspense
+          fallback={
+            <SectionSkeleton
+              id="team"
+              className="min-h-[520px] bg-white dark:bg-[#18181B]"
+            />
+          }
+        >
+          <TeamTestimonialsSection />
+        </Suspense>
         <SectionTransitionBridge
           fromColor="#FFFFFF"
           toColor="#0E0E10"
@@ -79,7 +178,9 @@ export function HomePage() {
           heightClass="h-14 sm:h-20"
         />
       </main>
-      <ContactFooterSection />
+      <Suspense fallback={<footer id="contact" aria-hidden="true" className="min-h-[340px] bg-[#0E0E10]" />}>
+        <ContactFooterSection />
+      </Suspense>
     </div>
   );
 }

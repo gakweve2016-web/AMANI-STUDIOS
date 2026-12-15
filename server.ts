@@ -41,6 +41,10 @@ import {
   prefersMarkdownResponse,
   type JsonRpcRequestPayload,
 } from './src/server/agentReady';
+import {
+  createPrecompressedStaticMiddleware,
+  createResponseCompressionMiddleware,
+} from './src/server/compression';
 import { buildSeoHtmlInjection, getPublicCmsForSeo, invalidateSeoCache } from './src/server/seo';
 import { buildRobotsTxt, generateSitemapXml } from './src/server/sitemap';
 import type { AdminRole } from './src/types/cms';
@@ -235,6 +239,8 @@ async function startServer() {
     }
     next();
   });
+
+  app.use(createResponseCompressionMiddleware());
 
   app.get('/api/health', (_req, res) => {
     const storage = getHostingerStorageStatus(false);
@@ -507,6 +513,7 @@ async function startServer() {
           uniquePrefix,
           storageDir: UPLOADS_DIR,
         });
+        invalidateSeoCache();
         return res.json(saved);
       } catch (err) {
         return res.status(400).json({
@@ -767,6 +774,16 @@ async function startServer() {
     return res.json({ owner: true, email: req.adminEmail });
   });
 
+  app.get('/api/public/cms', async (_req, res) => {
+    try {
+      const publicCms = await getPublicCmsForSeo();
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+      return res.json(publicCms);
+    } catch {
+      return res.status(500).json({ error: 'Unable to load studio catalog.' });
+    }
+  });
+
   app.post('/api/admin/revalidate-cache', verifyAdminServerSide, (_req, res) => {
     invalidateSeoCache();
     return res.json({ ok: true });
@@ -799,6 +816,7 @@ async function startServer() {
         return res.json({ ok: true, skipped: true });
       }
       const deleted = await deleteHostingerUploadedImage(storagePath, UPLOADS_DIR);
+      invalidateSeoCache();
       return res.json({ ok: true, provider: 'hostinger-storage', deleted });
     } catch (err) {
       return res.status(500).json({
@@ -1236,7 +1254,8 @@ async function startServer() {
         res.setHeader('Link', linkHeader);
         res.vary('Accept');
 
-        const { settings, services, products } = await getPublicCmsForSeo();
+        const publicCms = await getPublicCmsForSeo();
+        const { settings, services, products } = publicCms;
 
         if (
           req.method === 'GET' &&
@@ -1267,11 +1286,15 @@ async function startServer() {
           origin,
           settings,
           services,
-          products
+          products,
+          publicCms
         );
         return res
           .status(statusCode)
-          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache, must-revalidate',
+          })
           .end(html);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
@@ -1279,10 +1302,40 @@ async function startServer() {
       }
     });
   } else {
+    app.use(createPrecompressedStaticMiddleware(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        index: false,
+        maxAge: '365d',
+        immutable: true,
+        setHeaders: (res) => {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      })
+    );
+    app.use(
+      '/src/assets',
+      express.static(path.join(distDir, 'src/assets'), {
+        index: false,
+        maxAge: '365d',
+        immutable: true,
+        setHeaders: (res) => {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      })
+    );
     app.use(
       express.static(distDir, {
         index: false,
-        maxAge: '7d',
+        maxAge: '1d',
+        setHeaders: (res, filePath) => {
+          if (/\.html?$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          } else if (/\.glb$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=2592000');
+          }
+        },
       })
     );
 
@@ -1293,7 +1346,8 @@ async function startServer() {
         res.setHeader('Link', linkHeader);
         res.vary('Accept');
 
-        const { settings, services, products } = await getPublicCmsForSeo();
+        const publicCms = await getPublicCmsForSeo();
+        const { settings, services, products } = publicCms;
 
         if (
           req.method === 'GET' &&
@@ -1323,11 +1377,15 @@ async function startServer() {
           origin,
           settings,
           services,
-          products
+          products,
+          publicCms
         );
         return res
           .status(statusCode)
-          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache, must-revalidate',
+          })
           .end(html);
       } catch {
         return res.status(500).send('Application build missing. Run npm run build first.');

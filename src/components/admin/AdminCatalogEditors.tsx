@@ -998,7 +998,7 @@ export function AdminGalleryEditor({ onNotify }: PanelProps) {
             ...editing,
             mediaId: asset.id,
             imageUrl: asset.url,
-            thumbnailUrl: asset.mediaType === 'video' ? (asset.thumbnailUrl || '') : '',
+            thumbnailUrl: asset.thumbnailUrl || '',
             mediaType: asset.mediaType,
             altText: asset.altText || editing.title,
             framing: normalizeMediaFraming(asset.framing),

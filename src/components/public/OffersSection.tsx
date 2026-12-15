@@ -79,6 +79,11 @@ export function OffersSection() {
                         src={offer.imageUrl}
                         alt={offer.altText || offer.title}
                         framing={offer.framing}
+                        lazy
+                        imageVariant="card"
+                        sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                        width={640}
+                        height={480}
                         className="w-full h-full"
                         imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500 ease-out"
                       />

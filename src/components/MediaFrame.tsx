@@ -1,6 +1,7 @@
 import React from 'react';
 import { Camera } from 'lucide-react';
 import { useVerifiedMediaUrl } from '../hooks/useVerifiedMediaUrl';
+import { getOptimizedImageSources, type ImageVariant } from '../lib/imageOptimization';
 import { getMediaObjectStyle, normalizeMediaFraming } from '../lib/mediaFraming';
 import { getYouTubeEmbedUrl, isYouTubeUrl } from '../lib/youtube';
 import type { MediaFraming } from '../types/cms';
@@ -15,6 +16,12 @@ interface MediaFrameProps {
   imgClassName?: string;
   lazy?: boolean;
   priority?: boolean;
+  fetchPriority?: 'high' | 'low' | 'auto';
+  sizes?: string;
+  srcSet?: string;
+  width?: number;
+  height?: number;
+  imageVariant?: ImageVariant;
 }
 
 export function MediaFrame({
@@ -27,6 +34,12 @@ export function MediaFrame({
   imgClassName = 'w-full h-full object-cover',
   lazy = true,
   priority = false,
+  fetchPriority,
+  sizes,
+  srcSet,
+  width,
+  height,
+  imageVariant = 'card',
 }: MediaFrameProps) {
   const { resolvedUrl, hasError, isVerifying, markLoaded, markFailed } = useVerifiedMediaUrl(
     src,
@@ -50,7 +63,10 @@ export function MediaFrame({
         role="img"
         aria-label={alt}
       >
-        <Camera className={`w-7 h-7 mb-2 ${isVerifying ? 'opacity-40 animate-pulse' : 'opacity-60'}`} strokeWidth={1.5} />
+        <Camera
+          className={`w-7 h-7 mb-2 ${isVerifying ? 'opacity-40 animate-pulse' : 'opacity-60'}`}
+          strokeWidth={1.5}
+        />
         <span className="text-xs font-medium tracking-wide max-w-[180px] truncate">
           {alt || 'Amani Studio Media'}
         </span>
@@ -71,6 +87,7 @@ export function MediaFrame({
           key={youtubeEmbed}
           src={youtubeEmbed}
           title={alt || 'YouTube video'}
+          loading={lazy ? 'lazy' : 'eager'}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           referrerPolicy="strict-origin-when-cross-origin"
           allowFullScreen
@@ -96,17 +113,42 @@ export function MediaFrame({
     );
   }
 
-  return (
+  const optimized = getOptimizedImageSources(resolvedUrl, imageVariant);
+  const effectiveFetchPriority = fetchPriority ?? (priority ? 'high' : undefined);
+  const loadingMode: 'eager' | 'lazy' = priority ? 'eager' : lazy ? 'lazy' : 'eager';
+  const decodingMode: 'sync' | 'async' = priority ? 'sync' : 'async';
+
+  const imgEl = (
     <img
-      src={resolvedUrl}
+      src={optimized.fallbackSrc}
+      srcSet={srcSet}
+      sizes={sizes}
       alt={alt}
+      width={width}
+      height={height}
       referrerPolicy="no-referrer"
-      loading={priority ? 'eager' : lazy ? 'lazy' : 'eager'}
-      decoding={priority ? 'sync' : 'async'}
+      loading={loadingMode}
+      decoding={decodingMode}
+      fetchPriority={effectiveFetchPriority}
       onLoad={markLoaded}
       onError={markFailed}
       style={mediaStyle}
       className={resolvedClassName}
     />
   );
+
+  if (optimized.isBundledStatic && optimized.webpSrcSet) {
+    return (
+      <picture className="contents">
+        <source
+          type="image/webp"
+          srcSet={optimized.webpSrcSet}
+          sizes={sizes || (imageVariant === 'thumb' ? '(max-width: 640px) 100vw, 480px' : '100vw')}
+        />
+        {imgEl}
+      </picture>
+    );
+  }
+
+  return imgEl;
 }

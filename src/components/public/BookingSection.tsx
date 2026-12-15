@@ -36,10 +36,6 @@ export function BookingSection() {
   const todayIso = new Date().toISOString().split('T')[0];
 
   useEffect(() => {
-    void obtainFormToken();
-  }, []);
-
-  useEffect(() => {
     if (!preselectedService) return;
     if (preselectedService.startsWith('Promotional Offer:')) {
       setDetails((prev) =>
@@ -290,6 +286,8 @@ export function BookingSection() {
                 >
                   <form
                     onSubmit={handleSubmit}
+                    onFocusCapture={() => void obtainFormToken()}
+                    onPointerDown={() => void obtainFormToken()}
                     noValidate
                     toolname="request_studio_booking"
                     tooldescription="Submit a photography, videography, livestreaming, event coverage, sound system, podcast production, promotional materials, or AI content creation booking inquiry to Amani Studio."

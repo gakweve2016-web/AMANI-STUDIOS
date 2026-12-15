@@ -15,7 +15,12 @@ export interface ProcessedMediaResult {
   thumbnailFile?: File;
 }
 
+export interface ProcessMediaOptions {
+  optimizeBrandingLogo?: boolean;
+}
+
 const MAX_THUMBNAIL_EDGE = 640;
+const MAX_BRANDING_LOGO_EDGE = 512;
 
 function readHeaderBytes(file: File, length = 32): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -168,9 +173,55 @@ async function createThumbnailFromSource(
   return new File([blob], `${cleanBase}-thumb.${ext}`, { type: mime });
 }
 
+async function maybeOptimizeBrandingLogo(
+  img: HTMLImageElement,
+  originalFile: File
+): Promise<{ file: File; width: number; height: number } | null> {
+  const srcWidth = img.naturalWidth;
+  const srcHeight = img.naturalHeight;
+  if (!srcWidth || !srcHeight || typeof document === 'undefined') return null;
+
+  const optimizableTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  if (!optimizableTypes.has(originalFile.type.toLowerCase())) return null;
+
+  const maxDim = Math.max(srcWidth, srcHeight);
+  // Only re-encode logos that are large in pixel dimensions or file size
+  if (maxDim <= MAX_BRANDING_LOGO_EDGE && originalFile.size <= 140 * 1024) {
+    return null;
+  }
+
+  const scale = Math.min(1, MAX_BRANDING_LOGO_EDGE / maxDim);
+  const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+  const targetHeight = Math.max(1, Math.round(srcHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  const webpBlob = await canvasToBlob(canvas, 'image/webp', 0.9);
+  if (!webpBlob || webpBlob.size === 0) return null;
+  if (webpBlob.size >= originalFile.size && maxDim <= MAX_BRANDING_LOGO_EDGE) {
+    return null;
+  }
+
+  const cleanBase = originalFile.name.replace(/\.[^.]+$/, '') || 'logo';
+  return {
+    file: new File([webpBlob], `${cleanBase}.webp`, { type: 'image/webp' }),
+    width: targetWidth,
+    height: targetHeight,
+  };
+}
+
 async function extractImageMetadataAndThumb(
-  file: File
-): Promise<{ width?: number; height?: number; thumbnailFile?: File }> {
+  file: File,
+  options?: ProcessMediaOptions
+): Promise<{ file?: File; width?: number; height?: number; thumbnailFile?: File }> {
   if (typeof window === 'undefined' || typeof Image === 'undefined') return {};
   // Do not rasterize tiny icons or animated GIFs into thumbnails needlessly if ICO
   if (file.type === 'image/x-icon' || file.type === 'image/vnd.microsoft.icon') {
@@ -193,14 +244,25 @@ async function extractImageMetadataAndThumb(
       el.src = objectUrl;
     });
 
-    const width = img.naturalWidth || undefined;
-    const height = img.naturalHeight || undefined;
+    let finalFile = file;
+    let width = img.naturalWidth || undefined;
+    let height = img.naturalHeight || undefined;
+
+    if (options?.optimizeBrandingLogo && width && height) {
+      const optimized = await maybeOptimizeBrandingLogo(img, file);
+      if (optimized) {
+        finalFile = optimized.file;
+        width = optimized.width;
+        height = optimized.height;
+      }
+    }
+
     const thumbnailFile =
       width && height
-        ? await createThumbnailFromSource(img, width, height, file.name)
+        ? await createThumbnailFromSource(img, width, height, finalFile.name)
         : undefined;
 
-    return { width, height, thumbnailFile };
+    return { file: finalFile, width, height, thumbnailFile };
   } catch {
     return {};
   } finally {
@@ -276,7 +338,10 @@ async function extractVideoMetadataAndPoster(
   }
 }
 
-export async function processMediaFile(file: File): Promise<ProcessedMediaResult> {
+export async function processMediaFile(
+  file: File,
+  options?: ProcessMediaOptions
+): Promise<ProcessedMediaResult> {
   const magicCheck = await validateMediaMagicBytes(file);
   if (!magicCheck.valid || !magicCheck.detectedType) {
     throw new Error(magicCheck.reason || 'Unsupported or unsafe media file.');
@@ -291,10 +356,11 @@ export async function processMediaFile(file: File): Promise<ProcessedMediaResult
   }
 
   if (mediaType === 'image') {
-    const meta = await extractImageMetadataAndThumb(file);
+    const meta = await extractImageMetadataAndThumb(file, options);
+    const outFile = meta.file || file;
     return {
-      file,
-      mimeType: file.type,
+      file: outFile,
+      mimeType: outFile.type || file.type,
       mediaType,
       width: meta.width,
       height: meta.height,

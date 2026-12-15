@@ -202,6 +202,11 @@ export function ServiceDetailPage() {
                   framing={service.framing}
                   priority
                   lazy={false}
+                  fetchPriority="high"
+                  imageVariant="card"
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  width={800}
+                  height={600}
                   className="w-full h-full"
                   imgClassName="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
                 />
@@ -278,6 +283,11 @@ export function ServiceDetailPage() {
                             src={item.imageUrl}
                             alt={item.altText || item.title}
                             framing={item.framing}
+                            lazy
+                            imageVariant="card"
+                            sizes="(max-width: 768px) 100vw, 33vw"
+                            width={640}
+                            height={400}
                             className="w-full h-full"
                             imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500 ease-out"
                           />

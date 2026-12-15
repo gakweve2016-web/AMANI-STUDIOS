@@ -47,10 +47,9 @@ export function ContactFooterSection() {
     hasError: logoError,
     markLoaded: markLogoLoaded,
     markFailed: markLogoFailed,
-  } = useVerifiedMediaUrl(settings.logoUrl, 'image');
+  } = useVerifiedMediaUrl(settings.logoUrl, 'image', { deferUntilError: true });
 
   useEffect(() => {
-    void obtainFormToken();
     const onScroll = () => setShowTop(window.scrollY > 500);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -156,6 +155,10 @@ export function ContactFooterSection() {
                     <img
                       src={verifiedLogoUrl}
                       alt={`${settings.companyName || 'Amani Studio'} logo`}
+                      width={44}
+                      height={44}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onLoad={markLogoLoaded}
                       onError={markLogoFailed}
@@ -290,6 +293,8 @@ export function ContactFooterSection() {
                   >
                     <form
                       onSubmit={handleNewsletterSubmit}
+                      onFocusCapture={() => void obtainFormToken()}
+                      onPointerDown={() => void obtainFormToken()}
                       toolname="subscribe_studio_newsletter"
                       tooldescription="Subscribe an email address to Amani Studio seasonal production updates and dispatches."
                       className="space-y-2.5"

@@ -14,14 +14,15 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import {
-  deleteObject,
-  ref,
-} from 'firebase/storage';
 import { verifyMediaUrl } from '../hooks/useVerifiedMediaUrl';
-import { auth, db, googleProvider, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import {
+  readCachedSettingsSnapshot,
+  readWindowBootstrap,
+  writeCachedSettingsSnapshot,
+} from '../lib/bootstrap';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
 import { normalizeMediaFraming } from '../lib/mediaFraming';
-import { processMediaFile, type ProcessedMediaResult } from '../lib/mediaProcessor';
+import type { ProcessedMediaResult } from '../lib/mediaProcessor';
 import {
   extractYouTubeVideoId,
   getYouTubeThumbnailUrl,
@@ -257,7 +258,12 @@ function sanitizeSiteSettingsPayload(next: SiteSettings): Record<string, unknown
 }
 
 export function CmsProvider({ children }: { children: React.ReactNode }) {
-  const [loading, setLoading] = useState(true);
+  const initialBootstrap = useRef(readWindowBootstrap()).current;
+  const initialCachedSettings = useRef(
+    initialBootstrap ? null : readCachedSettingsSnapshot()
+  ).current;
+
+  const [loading, setLoading] = useState(!initialBootstrap);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -266,7 +272,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [storageStatus, setStorageStatus] = useState<StorageBackendStatus>('checking');
   const [hostingerStorageStatus, setHostingerStorageStatus] = useState<HostingerStorageStatus | null>(null);
   const [cmsError, setCmsError] = useState<string | null>(null);
-  const [isSeeded, setIsSeeded] = useState(false);
+  const [isSeeded, setIsSeeded] = useState(Boolean(initialBootstrap?.isSeeded));
   const [settingsServerSynced, setSettingsServerSynced] = useState(false);
   const seedingInFlightRef = useRef(false);
   const aiServiceBackfillCheckedRef = useRef(false);
@@ -274,14 +280,36 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     'hostinger-storage' | 'storage-unavailable'
   > | null>(null);
 
-  const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
-  const [heroSlides, setHeroSlides] = useState<HeroSlide[]>(DEFAULT_HERO_SLIDES);
-  const [services, setServices] = useState<ServiceItem[]>(DEFAULT_SERVICES);
-  const [offers, setOffers] = useState<PromotionalOffer[]>(DEFAULT_OFFERS);
-  const [products, setProducts] = useState<ProductItem[]>(DEFAULT_PRODUCTS);
-  const [team, setTeam] = useState<TeamMember[]>(DEFAULT_TEAM);
-  const [gallery, setGallery] = useState<GalleryItem[]>(DEFAULT_GALLERY);
-  const [testimonials, setTestimonials] = useState<TestimonialItem[]>(DEFAULT_TESTIMONIALS);
+  const [settings, setSettings] = useState<SiteSettings>(() =>
+    initialBootstrap?.settings
+      ? { ...DEFAULT_SITE_SETTINGS, ...initialBootstrap.settings }
+      : initialCachedSettings
+        ? { ...DEFAULT_SITE_SETTINGS, ...initialCachedSettings }
+        : DEFAULT_SITE_SETTINGS
+  );
+  const [heroSlides, setHeroSlides] = useState<HeroSlide[]>(() =>
+    initialBootstrap?.heroSlides?.length ? initialBootstrap.heroSlides : DEFAULT_HERO_SLIDES
+  );
+  const [services, setServices] = useState<ServiceItem[]>(() =>
+    initialBootstrap?.services?.length ? initialBootstrap.services : DEFAULT_SERVICES
+  );
+  const [offers, setOffers] = useState<PromotionalOffer[]>(() =>
+    initialBootstrap?.offers?.length ? initialBootstrap.offers : DEFAULT_OFFERS
+  );
+  const [products, setProducts] = useState<ProductItem[]>(() =>
+    initialBootstrap?.products?.length ? initialBootstrap.products : DEFAULT_PRODUCTS
+  );
+  const [team, setTeam] = useState<TeamMember[]>(() =>
+    initialBootstrap?.team?.length ? initialBootstrap.team : DEFAULT_TEAM
+  );
+  const [gallery, setGallery] = useState<GalleryItem[]>(() =>
+    initialBootstrap?.gallery?.length ? initialBootstrap.gallery : DEFAULT_GALLERY
+  );
+  const [testimonials, setTestimonials] = useState<TestimonialItem[]>(() =>
+    initialBootstrap?.testimonials?.length
+      ? initialBootstrap.testimonials
+      : DEFAULT_TESTIMONIALS
+  );
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(DEFAULT_MEDIA_ASSETS);
 
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
@@ -428,6 +456,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   // Public Firestore listeners
   useEffect(() => {
     let settled = false;
+    let disposed = false;
+    let idleHandle: number | null = null;
+    let timeoutHandle: number | null = null;
+    const secondaryUnsubs: Array<() => void> = [];
+
     const markSettled = () => {
       if (!settled) {
         settled = true;
@@ -448,10 +481,12 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         }
         if (snap.exists()) {
           setIsSeeded(true);
-          setSettings({
+          const merged = {
             ...DEFAULT_SITE_SETTINGS,
             ...(snap.data() as Partial<SiteSettings>),
-          });
+          };
+          setSettings(merged);
+          writeCachedSettingsSnapshot(merged);
         } else {
           setIsSeeded(false);
           setSettings(DEFAULT_SITE_SETTINGS);
@@ -464,140 +499,167 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    const unsubSlides = onSnapshot(
-      query(collection(db, 'hero_slides'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          const defaultSlide6 = DEFAULT_HERO_SLIDES.find((s) => s.id === 'slide_6');
-          const loaded = snap.docs.map((d) => {
-            const slide = {
-              id: d.id,
-              ...(d.data() as Omit<HeroSlide, 'id'>),
-            };
-            if (
-              d.id === 'slide_6' &&
-              defaultSlide6 &&
-              slide.imageUrl === '/src/assets/images/offer_sound_events_1795005477102.jpg'
-            ) {
-              return {
-                ...slide,
-                mediaId: defaultSlide6.mediaId,
-                imageUrl: defaultSlide6.imageUrl,
-                altText: defaultSlide6.altText,
-              };
+    const attachSecondaryListeners = () => {
+      if (disposed) return;
+
+      secondaryUnsubs.push(
+        onSnapshot(
+          query(collection(db, 'hero_slides'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              const defaultSlide6 = DEFAULT_HERO_SLIDES.find((s) => s.id === 'slide_6');
+              const loaded = snap.docs.map((d) => {
+                const slide = {
+                  id: d.id,
+                  ...(d.data() as Omit<HeroSlide, 'id'>),
+                };
+                if (
+                  d.id === 'slide_6' &&
+                  defaultSlide6 &&
+                  slide.imageUrl === '/src/assets/images/offer_sound_events_1795005477102.jpg'
+                ) {
+                  return {
+                    ...slide,
+                    mediaId: defaultSlide6.mediaId,
+                    imageUrl: defaultSlide6.imageUrl,
+                    altText: defaultSlide6.altText,
+                  };
+                }
+                return slide;
+              });
+              setHeroSlides([...loaded].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)));
+            } else {
+              setHeroSlides(DEFAULT_HERO_SLIDES);
             }
-            return slide;
-          });
-          setHeroSlides([...loaded].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)));
-        } else {
-          setHeroSlides(DEFAULT_HERO_SLIDES);
-        }
-      },
-      (error) => recordListenerError('hero_slides', error)
-    );
+          },
+          (error) => recordListenerError('hero_slides', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'services'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              const loaded = snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<ServiceItem, 'id'>),
+              }));
+              const deletedAi =
+                typeof window !== 'undefined' &&
+                window.localStorage.getItem('amani_deleted_svc_ai_content') === '1';
+              const defaultAiService = DEFAULT_SERVICES.find((s) => s.id === 'svc_ai_content');
+              const hasAiService = loaded.some(
+                (s) => s.id === 'svc_ai_content' || s.slug === 'ai-content-creation'
+              );
+              if (!deletedAi && !hasAiService && defaultAiService) {
+                setServices(
+                  [...loaded, defaultAiService].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+                );
+              } else {
+                setServices(loaded);
+              }
+            } else {
+              setServices(DEFAULT_SERVICES);
+            }
+          },
+          (error) => recordListenerError('services', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'offers'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              setOffers(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PromotionalOffer, 'id'>) }))
+              );
+            } else {
+              setOffers(DEFAULT_OFFERS);
+            }
+          },
+          (error) => recordListenerError('offers', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'team_members'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              setTeam(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TeamMember, 'id'>) })));
+            } else {
+              setTeam(DEFAULT_TEAM);
+            }
+          },
+          (error) => recordListenerError('team_members', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'gallery_items'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              setGallery(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<GalleryItem, 'id'>) }))
+              );
+            } else {
+              setGallery(DEFAULT_GALLERY);
+            }
+          },
+          (error) => recordListenerError('gallery_items', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'testimonials'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              setTestimonials(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TestimonialItem, 'id'>) }))
+              );
+            } else {
+              setTestimonials(DEFAULT_TESTIMONIALS);
+            }
+          },
+          (error) => recordListenerError('testimonials', error)
+        ),
+        onSnapshot(
+          query(collection(db, 'products'), orderBy('order', 'asc')),
+          (snap) => {
+            if (!snap.empty) {
+              setProducts(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductItem, 'id'>) }))
+              );
+            } else {
+              setProducts(DEFAULT_PRODUCTS);
+            }
+          },
+          (error) => recordListenerError('products', error)
+        )
+      );
+    };
 
-    const unsubServices = onSnapshot(
-      query(collection(db, 'services'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          const loaded = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ServiceItem, 'id'>),
-          }));
-          const deletedAi =
-            typeof window !== 'undefined' &&
-            window.localStorage.getItem('amani_deleted_svc_ai_content') === '1';
-          const defaultAiService = DEFAULT_SERVICES.find((s) => s.id === 'svc_ai_content');
-          const hasAiService = loaded.some(
-            (s) => s.id === 'svc_ai_content' || s.slug === 'ai-content-creation'
-          );
-          if (!deletedAi && !hasAiService && defaultAiService) {
-            setServices(
-              [...loaded, defaultAiService].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
-            );
-          } else {
-            setServices(loaded);
-          }
-        } else {
-          setServices(DEFAULT_SERVICES);
+    const isAdminRoute =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+    if (isAdminRoute || !initialBootstrap) {
+      attachSecondaryListeners();
+    } else if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleHandle = (
+        window as Window & {
+          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
         }
-      },
-      (error) => recordListenerError('services', error)
-    );
-
-    const unsubOffers = onSnapshot(
-      query(collection(db, 'offers'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          setOffers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PromotionalOffer, 'id'>) })));
-        } else {
-          setOffers(DEFAULT_OFFERS);
-        }
-      },
-      (error) => recordListenerError('offers', error)
-    );
-
-    const unsubTeam = onSnapshot(
-      query(collection(db, 'team_members'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          setTeam(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TeamMember, 'id'>) })));
-        } else {
-          setTeam(DEFAULT_TEAM);
-        }
-      },
-      (error) => recordListenerError('team_members', error)
-    );
-
-    const unsubGallery = onSnapshot(
-      query(collection(db, 'gallery_items'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          setGallery(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<GalleryItem, 'id'>) })));
-        } else {
-          setGallery(DEFAULT_GALLERY);
-        }
-      },
-      (error) => recordListenerError('gallery_items', error)
-    );
-
-    const unsubTestimonials = onSnapshot(
-      query(collection(db, 'testimonials'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          setTestimonials(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TestimonialItem, 'id'>) }))
-          );
-        } else {
-          setTestimonials(DEFAULT_TESTIMONIALS);
-        }
-      },
-      (error) => recordListenerError('testimonials', error)
-    );
-
-    const unsubProducts = onSnapshot(
-      query(collection(db, 'products'), orderBy('order', 'asc')),
-      (snap) => {
-        if (!snap.empty) {
-          setProducts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductItem, 'id'>) })));
-        } else {
-          setProducts(DEFAULT_PRODUCTS);
-        }
-      },
-      (error) => recordListenerError('products', error)
-    );
+      ).requestIdleCallback(attachSecondaryListeners, { timeout: 600 });
+    } else {
+      timeoutHandle = globalThis.setTimeout(attachSecondaryListeners, 120) as unknown as number;
+    }
 
     return () => {
+      disposed = true;
+      if (
+        idleHandle !== null &&
+        typeof window !== 'undefined' &&
+        'cancelIdleCallback' in window
+      ) {
+        (
+          window as Window & { cancelIdleCallback: (id: number) => void }
+        ).cancelIdleCallback(idleHandle);
+      }
+      if (timeoutHandle !== null) {
+        globalThis.clearTimeout(timeoutHandle);
+      }
       unsubSettings();
-      unsubSlides();
-      unsubServices();
-      unsubOffers();
-      unsubTeam();
-      unsubGallery();
-      unsubTestimonials();
-      unsubProducts();
+      secondaryUnsubs.forEach((fn) => fn());
     };
-  }, []);
+  }, [initialBootstrap]);
 
   // Admin/Staff Editor listener for centralized media registry & Hostinger storage check
   useEffect(() => {
@@ -873,6 +935,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           ...payload,
           updatedAt: serverTimestamp(),
         });
+        writeCachedSettingsSnapshot({ ...DEFAULT_SITE_SETTINGS, ...next });
         await revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, 'site_settings/main');
@@ -881,17 +944,21 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     [revalidateServerSeoCache]
   );
 
-  const saveHeroSlide = useCallback(async (slide: HeroSlide) => {
-    const { id, ...rawData } = slide;
-    const data = { ...rawData };
-    if (data.framing) data.framing = normalizeMediaFraming(data.framing);
-    else delete data.framing;
-    try {
-      await setDoc(doc(db, 'hero_slides', id), { ...data, updatedAt: serverTimestamp() });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `hero_slides/${id}`);
-    }
-  }, []);
+  const saveHeroSlide = useCallback(
+    async (slide: HeroSlide) => {
+      const { id, ...rawData } = slide;
+      const data = { ...rawData };
+      if (data.framing) data.framing = normalizeMediaFraming(data.framing);
+      else delete data.framing;
+      try {
+        await setDoc(doc(db, 'hero_slides', id), { ...data, updatedAt: serverTimestamp() });
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `hero_slides/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
   const saveService = useCallback(
     async (service: ServiceItem) => {
@@ -955,108 +1022,148 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     [revalidateServerSeoCache]
   );
 
-  const saveOffer = useCallback(async (offer: PromotionalOffer) => {
-    const { id, ...rawData } = offer;
-    const data = { ...rawData };
-    if (data.framing) data.framing = normalizeMediaFraming(data.framing);
-    else delete data.framing;
-    const targetId = id || `offer_${Date.now()}`;
-    try {
-      await setDoc(doc(db, 'offers', targetId), { ...data, updatedAt: serverTimestamp() });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `offers/${targetId}`);
-    }
-  }, []);
+  const saveOffer = useCallback(
+    async (offer: PromotionalOffer) => {
+      const { id, ...rawData } = offer;
+      const data = { ...rawData };
+      if (data.framing) data.framing = normalizeMediaFraming(data.framing);
+      else delete data.framing;
+      const targetId = id || `offer_${Date.now()}`;
+      try {
+        await setDoc(doc(db, 'offers', targetId), { ...data, updatedAt: serverTimestamp() });
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `offers/${targetId}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const deleteOffer = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'offers', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `offers/${id}`);
-    }
-  }, []);
+  const deleteOffer = useCallback(
+    async (id: string) => {
+      try {
+        await deleteDoc(doc(db, 'offers', id));
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `offers/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const saveTeamMember = useCallback(async (member: TeamMember) => {
-    const { id, ...rawData } = member;
-    const data = { ...rawData };
-    if (data.framing) data.framing = normalizeMediaFraming(data.framing);
-    else delete data.framing;
-    const targetId = id || `team_${Date.now()}`;
-    try {
-      await setDoc(doc(db, 'team_members', targetId), { ...data, updatedAt: serverTimestamp() });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `team_members/${targetId}`);
-    }
-  }, []);
+  const saveTeamMember = useCallback(
+    async (member: TeamMember) => {
+      const { id, ...rawData } = member;
+      const data = { ...rawData };
+      if (data.framing) data.framing = normalizeMediaFraming(data.framing);
+      else delete data.framing;
+      const targetId = id || `team_${Date.now()}`;
+      try {
+        await setDoc(doc(db, 'team_members', targetId), { ...data, updatedAt: serverTimestamp() });
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `team_members/${targetId}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const deleteTeamMember = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'team_members', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `team_members/${id}`);
-    }
-  }, []);
+  const deleteTeamMember = useCallback(
+    async (id: string) => {
+      try {
+        await deleteDoc(doc(db, 'team_members', id));
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `team_members/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const swapTeamOrder = useCallback(async (a: TeamMember, b: TeamMember) => {
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'team_members', a.id), { order: b.order, updatedAt: serverTimestamp() });
-      batch.update(doc(db, 'team_members', b.id), { order: a.order, updatedAt: serverTimestamp() });
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, 'team_members');
-    }
-  }, []);
+  const swapTeamOrder = useCallback(
+    async (a: TeamMember, b: TeamMember) => {
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'team_members', a.id), { order: b.order, updatedAt: serverTimestamp() });
+        batch.update(doc(db, 'team_members', b.id), { order: a.order, updatedAt: serverTimestamp() });
+        await batch.commit();
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, 'team_members');
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const saveGalleryItem = useCallback(async (item: GalleryItem) => {
-    const { id, ...rawData } = item;
-    const data = { ...rawData };
-    if (data.framing) data.framing = normalizeMediaFraming(data.framing);
-    else delete data.framing;
-    const targetId = id || `gal_${Date.now()}`;
-    try {
-      await setDoc(doc(db, 'gallery_items', targetId), { ...data, updatedAt: serverTimestamp() });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `gallery_items/${targetId}`);
-    }
-  }, []);
+  const saveGalleryItem = useCallback(
+    async (item: GalleryItem) => {
+      const { id, ...rawData } = item;
+      const data = { ...rawData };
+      if (data.framing) data.framing = normalizeMediaFraming(data.framing);
+      else delete data.framing;
+      const targetId = id || `gal_${Date.now()}`;
+      try {
+        await setDoc(doc(db, 'gallery_items', targetId), { ...data, updatedAt: serverTimestamp() });
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `gallery_items/${targetId}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const deleteGalleryItem = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'gallery_items', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `gallery_items/${id}`);
-    }
-  }, []);
+  const deleteGalleryItem = useCallback(
+    async (id: string) => {
+      try {
+        await deleteDoc(doc(db, 'gallery_items', id));
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `gallery_items/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const swapGalleryOrder = useCallback(async (a: GalleryItem, b: GalleryItem) => {
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'gallery_items', a.id), { order: b.order, updatedAt: serverTimestamp() });
-      batch.update(doc(db, 'gallery_items', b.id), { order: a.order, updatedAt: serverTimestamp() });
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, 'gallery_items');
-    }
-  }, []);
+  const swapGalleryOrder = useCallback(
+    async (a: GalleryItem, b: GalleryItem) => {
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'gallery_items', a.id), { order: b.order, updatedAt: serverTimestamp() });
+        batch.update(doc(db, 'gallery_items', b.id), { order: a.order, updatedAt: serverTimestamp() });
+        await batch.commit();
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, 'gallery_items');
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const saveTestimonial = useCallback(async (item: TestimonialItem) => {
-    const { id, ...data } = item;
-    const targetId = id || `test_${Date.now()}`;
-    try {
-      await setDoc(doc(db, 'testimonials', targetId), { ...data, updatedAt: serverTimestamp() });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `testimonials/${targetId}`);
-    }
-  }, []);
+  const saveTestimonial = useCallback(
+    async (item: TestimonialItem) => {
+      const { id, ...data } = item;
+      const targetId = id || `test_${Date.now()}`;
+      try {
+        await setDoc(doc(db, 'testimonials', targetId), { ...data, updatedAt: serverTimestamp() });
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `testimonials/${targetId}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const deleteTestimonial = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'testimonials', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
-    }
-  }, []);
+  const deleteTestimonial = useCallback(
+    async (id: string) => {
+      try {
+        await deleteDoc(doc(db, 'testimonials', id));
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
   const removeSingleStoredObject = useCallback(
     async (storagePath: string | undefined) => {
@@ -1113,6 +1220,10 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
+        const [{ deleteObject, ref }, { storage }] = await Promise.all([
+          import('firebase/storage'),
+          import('../lib/firebase'),
+        ]);
         await deleteObject(ref(storage, storagePath));
       } catch {
         // Ignore missing legacy Firebase Storage object
@@ -1334,9 +1445,14 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       const uploaded: MediaAsset[] = [];
       const totalFiles = Math.max(1, files.length);
 
+      const [{ processMediaFile }] = await Promise.all([import('../lib/mediaProcessor')]);
+      const isBrandingLogo = category.trim().toLowerCase() === 'branding';
+
       for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
         const file = files[fileIdx];
-        const processed = await processMediaFile(file);
+        const processed = await processMediaFile(file, {
+          optimizeBrandingLogo: isBrandingLogo,
+        });
         const stored = await storeProcessedMedia(processed, category, (filePct) => {
           if (!onProgress) return;
           const overall = Math.round(((fileIdx + filePct / 100) / totalFiles) * 98);
@@ -1439,7 +1555,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       newFile: File,
       onProgress?: (percent: number) => void
     ): Promise<MediaAsset> => {
-      const processed = await processMediaFile(newFile);
+      const [{ processMediaFile }] = await Promise.all([import('../lib/mediaProcessor')]);
+      const isBrandingLogo = (asset.category || '').trim().toLowerCase() === 'branding';
+      const processed = await processMediaFile(newFile, {
+        optimizeBrandingLogo: isBrandingLogo,
+      });
       const stored = await storeProcessedMedia(processed, asset.category || 'General', (pct) =>
         onProgress?.(Math.min(92, pct))
       );
@@ -1765,56 +1885,64 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const saveProduct = useCallback(async (product: ProductItem) => {
-    const { id, ...rawData } = product;
-    const data: Record<string, unknown> = {
-      name: clampString(rawData.name, 140).trim(),
-      category: clampString(rawData.category, 80).trim(),
-      shortDescription: clampString(rawData.shortDescription, 400).trim(),
-      specs: Array.isArray(rawData.specs)
-        ? rawData.specs.map((s) => String(s).trim()).filter(Boolean).slice(0, 12)
-        : [],
-      price: Math.max(0, Number(rawData.price) || 0),
-      inStock: Boolean(rawData.inStock),
-      mediaId: clampString(rawData.mediaId, 128),
-      imageUrl: clampString(rawData.imageUrl, 1500),
-      altText: clampString(rawData.altText, 200),
-      published: Boolean(rawData.published),
-      order: Number.isFinite(Number(rawData.order)) ? Number(rawData.order) : 1,
-      updatedAt: serverTimestamp(),
-    };
-    if (
-      rawData.compareAtPrice !== undefined &&
-      Number.isFinite(Number(rawData.compareAtPrice)) &&
-      Number(rawData.compareAtPrice) > 0
-    ) {
-      data.compareAtPrice = Number(rawData.compareAtPrice);
-    }
-    if (
-      rawData.stockQuantity !== undefined &&
-      Number.isFinite(Number(rawData.stockQuantity)) &&
-      Number(rawData.stockQuantity) >= 0
-    ) {
-      data.stockQuantity = Math.round(Number(rawData.stockQuantity));
-    }
-    if (rawData.framing) {
-      data.framing = normalizeMediaFraming(rawData.framing);
-    }
-    const targetId = id || `prod_${Date.now()}`;
-    try {
-      await setDoc(doc(db, 'products', targetId), data);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `products/${targetId}`);
-    }
-  }, []);
+  const saveProduct = useCallback(
+    async (product: ProductItem) => {
+      const { id, ...rawData } = product;
+      const data: Record<string, unknown> = {
+        name: clampString(rawData.name, 140).trim(),
+        category: clampString(rawData.category, 80).trim(),
+        shortDescription: clampString(rawData.shortDescription, 400).trim(),
+        specs: Array.isArray(rawData.specs)
+          ? rawData.specs.map((s) => String(s).trim()).filter(Boolean).slice(0, 12)
+          : [],
+        price: Math.max(0, Number(rawData.price) || 0),
+        inStock: Boolean(rawData.inStock),
+        mediaId: clampString(rawData.mediaId, 128),
+        imageUrl: clampString(rawData.imageUrl, 1500),
+        altText: clampString(rawData.altText, 200),
+        published: Boolean(rawData.published),
+        order: Number.isFinite(Number(rawData.order)) ? Number(rawData.order) : 1,
+        updatedAt: serverTimestamp(),
+      };
+      if (
+        rawData.compareAtPrice !== undefined &&
+        Number.isFinite(Number(rawData.compareAtPrice)) &&
+        Number(rawData.compareAtPrice) > 0
+      ) {
+        data.compareAtPrice = Number(rawData.compareAtPrice);
+      }
+      if (
+        rawData.stockQuantity !== undefined &&
+        Number.isFinite(Number(rawData.stockQuantity)) &&
+        Number(rawData.stockQuantity) >= 0
+      ) {
+        data.stockQuantity = Math.round(Number(rawData.stockQuantity));
+      }
+      if (rawData.framing) {
+        data.framing = normalizeMediaFraming(rawData.framing);
+      }
+      const targetId = id || `prod_${Date.now()}`;
+      try {
+        await setDoc(doc(db, 'products', targetId), data);
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `products/${targetId}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
-  const deleteProduct = useCallback(async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'products', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
-    }
-  }, []);
+  const deleteProduct = useCallback(
+    async (id: string) => {
+      try {
+        await deleteDoc(doc(db, 'products', id));
+        void revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
+      }
+    },
+    [revalidateServerSeoCache]
+  );
 
   const updateProductOrderStatus = useCallback(
     async (id: string, status: ProductOrderStatus, adminNotes?: string) => {

@@ -110,6 +110,11 @@ export function AboutPage() {
                     framing={settings.aboutImageFraming}
                     priority
                     lazy={false}
+                    fetchPriority="high"
+                    imageVariant="card"
+                    sizes="(max-width: 1024px) 100vw, 50vw"
+                    width={800}
+                    height={600}
                     className="w-full h-full"
                     imgClassName="w-full h-full object-cover"
                   />
@@ -166,6 +171,11 @@ export function AboutPage() {
                           src={member.imageUrl}
                           alt={member.altText || member.name}
                           framing={member.framing}
+                          lazy
+                          imageVariant="thumb"
+                          sizes="(max-width: 768px) 100vw, 33vw"
+                          width={640}
+                          height={640}
                           className="w-full h-full"
                           imgClassName="w-full h-full object-cover"
                         />
