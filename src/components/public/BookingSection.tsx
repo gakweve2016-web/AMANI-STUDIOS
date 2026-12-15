@@ -281,225 +281,237 @@ export function BookingSection() {
                   </button>
                 </motion.div>
               ) : (
-                <motion.form
+                <motion.div
                   key="booking-form"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.25, ease: STUDIO_EASE }}
-                  onSubmit={handleSubmit}
-                  noValidate
-                  toolname="request_studio_booking"
-                  tooldescription="Submit a photography, videography, livestreaming, event coverage, sound system, podcast production, promotional materials, or AI content creation booking inquiry to Amani Studio."
-                  className="space-y-7"
                 >
-                  {/* Honeypot anti-spam field */}
-                  <div className="hidden" aria-hidden="true">
-                    <label htmlFor="booking_website_url">Website</label>
-                    <input
-                      id="booking_website_url"
-                      type="text"
-                      tabIndex={-1}
-                      autoComplete="off"
-                      value={honeypot}
-                      onChange={(e) => setHoneypot(e.target.value)}
-                    />
-                  </div>
-
-                  {errorMsg && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2.5 p-3.5 bg-[var(--studio-error-bg)] border border-[var(--studio-error-border)] text-[var(--studio-error-text)] text-sm"
-                    >
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{errorMsg}</span>
-                    </div>
-                  )}
-
-                  {/* Step 1: Contact Details */}
-                  <fieldset className="space-y-4">
-                    <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
-                      01. Contact Details
-                    </legend>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="bk-name" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Full Name <span className="text-[var(--studio-bronze)]">*</span>
-                        </label>
-                        <input
-                          id="bk-name"
-                          type="text"
-                          required
-                          autoComplete="name"
-                          maxLength={FIELD_LIMITS.fullNameMax}
-                          value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
-                          placeholder="Your full name"
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="bk-email" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Email Address <span className="text-[var(--studio-bronze)]">*</span>
-                        </label>
-                        <input
-                          id="bk-email"
-                          type="email"
-                          required
-                          autoComplete="email"
-                          maxLength={FIELD_LIMITS.emailMax}
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="you@organization.com"
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="bk-phone" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Phone Number <span className="text-[var(--studio-bronze)]">*</span>
-                        </label>
-                        <input
-                          id="bk-phone"
-                          type="tel"
-                          required
-                          autoComplete="tel"
-                          maxLength={FIELD_LIMITS.phoneMax}
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder="+250 ..."
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="bk-budget" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Estimated Budget ({settings.currencyCode}){' '}
-                          <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
-                        </label>
-                        <input
-                          id="bk-budget"
-                          type="text"
-                          maxLength={FIELD_LIMITS.budgetMax}
-                          value={budget}
-                          onChange={(e) => setBudget(e.target.value)}
-                          placeholder={`e.g. 500,000 ${settings.currencyCode}`}
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                    </div>
-                  </fieldset>
-
-                  {/* Step 2: Production Discipline & Schedule */}
-                  <fieldset className="space-y-4">
-                    <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
-                      02. Production Scope &amp; Schedule
-                    </legend>
-
-                    <div>
-                      <label htmlFor="bk-service" className="block text-xs font-medium text-[var(--studio-ink)] mb-2">
-                        Primary Service Required <span className="text-[var(--studio-bronze)]">*</span>
-                      </label>
-                      <select
-                        id="bk-service"
-                        value={service}
-                        onChange={(e) => setService(e.target.value)}
-                        className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                      >
-                        {BOOKING_SERVICES.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label htmlFor="bk-date" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Event / Project Date <span className="text-[var(--studio-bronze)]">*</span>
-                        </label>
-                        <input
-                          id="bk-date"
-                          type="date"
-                          min={todayIso}
-                          required
-                          value={eventDate}
-                          onChange={(e) => setEventDate(e.target.value)}
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] font-mono transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="bk-time" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                          Preferred Start Time{' '}
-                          <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
-                        </label>
-                        <input
-                          id="bk-time"
-                          type="time"
-                          value={preferredTime}
-                          onChange={(e) => setPreferredTime(e.target.value)}
-                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] font-mono transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                        />
-                      </div>
-                    </div>
-                  </fieldset>
-
-                  {/* Step 3: Venue & Brief */}
-                  <fieldset className="space-y-4">
-                    <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
-                      03. Location &amp; Project Brief
-                    </legend>
-
-                    <div>
-                      <label htmlFor="bk-location" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                        Venue / Production Location <span className="text-[var(--studio-bronze)]">*</span>
-                      </label>
+                  <form
+                    onSubmit={handleSubmit}
+                    noValidate
+                    toolname="request_studio_booking"
+                    tooldescription="Submit a photography, videography, livestreaming, event coverage, sound system, podcast production, promotional materials, or AI content creation booking inquiry to Amani Studio."
+                    className="space-y-7"
+                  >
+                    {/* Honeypot anti-spam field */}
+                    <div className="hidden" aria-hidden="true">
+                      <label htmlFor="booking_website_url">Website</label>
                       <input
-                        id="bk-location"
+                        id="booking_website_url"
                         type="text"
-                        required
-                        maxLength={FIELD_LIMITS.locationMax}
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                        placeholder="City, hotel/conference venue, or Amani Studio"
-                        className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={honeypot}
+                        onChange={(e) => setHoneypot(e.target.value)}
                       />
                     </div>
 
-                    <div>
-                      <label htmlFor="bk-details" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
-                        Additional Project Details{' '}
-                        <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
-                      </label>
-                      <textarea
-                        id="bk-details"
-                        rows={4}
-                        maxLength={FIELD_LIMITS.detailsMax}
-                        value={details}
-                        onChange={(e) => setDetails(e.target.value)}
-                        placeholder="Share expected deliverables, audience size, podcast guest count, or sound setup requirements..."
-                        className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
-                      />
-                    </div>
-                  </fieldset>
+                    {errorMsg && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2.5 p-3.5 bg-[var(--studio-error-bg)] border border-[var(--studio-error-border)] text-[var(--studio-error-text)] text-sm"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{errorMsg}</span>
+                      </div>
+                    )}
 
-                  <div className="pt-2 border-t border-[var(--studio-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <p className="text-xs text-[var(--studio-ink-subtle)]">
-                      Fields marked * are required. Initial requests enter Pending review.
-                    </p>
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="btn-studio inline-flex items-center justify-center gap-2 px-7 py-3 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                      <span>{submitting ? 'Submitting Request...' : 'Request Booking & Quote'}</span>
-                    </button>
-                  </div>
-                </motion.form>
+                    {/* Step 1: Contact Details */}
+                    <fieldset className="space-y-4">
+                      <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
+                        01. Contact Details
+                      </legend>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="bk-name" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Full Name <span className="text-[var(--studio-bronze)]">*</span>
+                          </label>
+                          <input
+                            id="bk-name"
+                            name="fullName"
+                            type="text"
+                            required
+                            autoComplete="name"
+                            maxLength={FIELD_LIMITS.fullNameMax}
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            placeholder="Your full name"
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="bk-email" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Email Address <span className="text-[var(--studio-bronze)]">*</span>
+                          </label>
+                          <input
+                            id="bk-email"
+                            name="email"
+                            type="email"
+                            required
+                            autoComplete="email"
+                            maxLength={FIELD_LIMITS.emailMax}
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="you@organization.com"
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="bk-phone" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Phone Number <span className="text-[var(--studio-bronze)]">*</span>
+                          </label>
+                          <input
+                            id="bk-phone"
+                            name="phone"
+                            type="tel"
+                            required
+                            autoComplete="tel"
+                            maxLength={FIELD_LIMITS.phoneMax}
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder="+250 ..."
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="bk-budget" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Estimated Budget ({settings.currencyCode}){' '}
+                            <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
+                          </label>
+                          <input
+                            id="bk-budget"
+                            name="budget"
+                            type="text"
+                            maxLength={FIELD_LIMITS.budgetMax}
+                            value={budget}
+                            onChange={(e) => setBudget(e.target.value)}
+                            placeholder={`e.g. 500,000 ${settings.currencyCode}`}
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    {/* Step 2: Production Discipline & Schedule */}
+                    <fieldset className="space-y-4">
+                      <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
+                        02. Production Scope &amp; Schedule
+                      </legend>
+
+                      <div>
+                        <label htmlFor="bk-service" className="block text-xs font-medium text-[var(--studio-ink)] mb-2">
+                          Primary Service Required <span className="text-[var(--studio-bronze)]">*</span>
+                        </label>
+                        <select
+                          id="bk-service"
+                          name="service"
+                          value={service}
+                          onChange={(e) => setService(e.target.value)}
+                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                        >
+                          {BOOKING_SERVICES.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="bk-date" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Event / Project Date <span className="text-[var(--studio-bronze)]">*</span>
+                          </label>
+                          <input
+                            id="bk-date"
+                            name="eventDate"
+                            type="date"
+                            min={todayIso}
+                            required
+                            value={eventDate}
+                            onChange={(e) => setEventDate(e.target.value)}
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] font-mono transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="bk-time" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                            Preferred Start Time{' '}
+                            <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
+                          </label>
+                          <input
+                            id="bk-time"
+                            name="preferredTime"
+                            type="time"
+                            value={preferredTime}
+                            onChange={(e) => setPreferredTime(e.target.value)}
+                            className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] font-mono transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                          />
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    {/* Step 3: Venue & Brief */}
+                    <fieldset className="space-y-4">
+                      <legend className="text-xs font-mono uppercase tracking-[0.16em] text-[var(--studio-ink-subtle)] border-b border-[var(--studio-border)] pb-2 w-full">
+                        03. Location &amp; Project Brief
+                      </legend>
+
+                      <div>
+                        <label htmlFor="bk-location" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                          Venue / Production Location <span className="text-[var(--studio-bronze)]">*</span>
+                        </label>
+                        <input
+                          id="bk-location"
+                          name="location"
+                          type="text"
+                          required
+                          maxLength={FIELD_LIMITS.locationMax}
+                          value={location}
+                          onChange={(e) => setLocation(e.target.value)}
+                          placeholder="City, hotel/conference venue, or Amani Studio"
+                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="bk-details" className="block text-xs font-medium text-[var(--studio-ink)] mb-1.5">
+                          Additional Project Details{' '}
+                          <span className="text-[var(--studio-ink-subtle)] font-normal">(Optional)</span>
+                        </label>
+                        <textarea
+                          id="bk-details"
+                          name="details"
+                          rows={4}
+                          maxLength={FIELD_LIMITS.detailsMax}
+                          value={details}
+                          onChange={(e) => setDetails(e.target.value)}
+                          placeholder="Share expected deliverables, audience size, podcast guest count, or sound setup requirements..."
+                          className="w-full px-3.5 py-2.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-sm text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] transition-colors duration-200 focus:outline-none focus:border-[var(--studio-bronze)]"
+                        />
+                      </div>
+                    </fieldset>
+
+                    <div className="pt-2 border-t border-[var(--studio-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <p className="text-xs text-[var(--studio-ink-subtle)]">
+                        Fields marked * are required. Initial requests enter Pending review.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="btn-studio inline-flex items-center justify-center gap-2 px-7 py-3 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                        <span>{submitting ? 'Submitting Request...' : 'Request Booking & Quote'}</span>
+                      </button>
+                    </div>
+                  </form>
+                </motion.div>
               )}
             </AnimatePresence>
           </Reveal>

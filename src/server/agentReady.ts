@@ -2,6 +2,7 @@ import { APP_ROUTES, getServiceDetailPath } from '../lib/routes';
 import {
   STUDIO_FAQS,
   resolveSocialProfileUrls,
+  resolveStudioAddress,
   resolveStudioEmail,
   resolveStudioPhone,
 } from '../lib/studioIdentity';
@@ -105,9 +106,8 @@ export function buildLlmsTxt({
   const tagline = (settings.tagline || 'Creative Media, Sound & Event Production').trim();
   const studioEmail = resolveStudioEmail(settings);
   const studioPhone = resolveStudioPhone(settings);
-  const address = isConfiguredContactValue(settings.physicalAddress)
-    ? settings.physicalAddress.trim()
-    : '';
+  const studioAddress = resolveStudioAddress(settings);
+  const address = studioAddress.formatted;
   const serviceArea = isConfiguredContactValue(settings.serviceArea)
     ? settings.serviceArea.trim()
     : '';
@@ -190,9 +190,8 @@ export function buildMarkdownForRoute({
   const company = (settings.companyName || 'Amani Studio').trim();
   const studioEmail = resolveStudioEmail(settings);
   const studioPhone = resolveStudioPhone(settings);
-  const address = isConfiguredContactValue(settings.physicalAddress)
-    ? settings.physicalAddress.trim()
-    : '';
+  const studioAddress = resolveStudioAddress(settings);
+  const address = studioAddress.formatted;
   const serviceArea = isConfiguredContactValue(settings.serviceArea)
     ? settings.serviceArea.trim()
     : '';
@@ -543,15 +542,19 @@ export function handleMcpJsonRpc({
       : {}) as Record<string, unknown>;
 
     if (toolName === 'get_studio_info') {
+      const studioAddress = resolveStudioAddress(settings);
       const info = {
         name: company,
         tagline: settings.tagline,
         description: settings.aboutDescription,
         email: studioEmail,
         ...(studioPhone ? { phone: studioPhone } : {}),
-        ...(isConfiguredContactValue(settings.physicalAddress)
-          ? { address: settings.physicalAddress }
-          : {}),
+        address: studioAddress.formatted,
+        addressDetails: {
+          ...(studioAddress.streetAddress ? { streetAddress: studioAddress.streetAddress } : {}),
+          addressLocality: studioAddress.addressLocality,
+          addressCountry: studioAddress.addressCountry,
+        },
         ...(isConfiguredContactValue(settings.serviceArea)
           ? { serviceArea: settings.serviceArea }
           : {}),

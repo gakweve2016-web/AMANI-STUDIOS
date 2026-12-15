@@ -31,6 +31,20 @@ export const STUDIO_FAQS: readonly StudioFaqEntry[] = [
   },
 ] as const;
 
+export const DEFAULT_STUDIO_CITY = 'Kigali';
+export const DEFAULT_STUDIO_COUNTRY = 'RW';
+
+function readServerEnv(key: string): string {
+  try {
+    if (typeof process !== 'undefined' && process?.env && typeof process.env[key] === 'string') {
+      return process.env[key]!.trim();
+    }
+  } catch {
+    // Ignore in restricted browser environments
+  }
+  return '';
+}
+
 export function resolveStudioEmail(settings?: Partial<SiteSettings> | null): string {
   const candidate = settings?.contactEmail?.trim() || '';
   if (isConfiguredContactValue(candidate) && isValidEmail(candidate)) {
@@ -48,7 +62,43 @@ export function resolveStudioPhone(settings?: Partial<SiteSettings> | null): str
   if (isConfiguredContactValue(whatsapp)) {
     return whatsapp;
   }
+  const envPhone = readServerEnv('STUDIO_PHONE');
+  if (isConfiguredContactValue(envPhone)) {
+    return envPhone;
+  }
   return null;
+}
+
+export interface ResolvedStudioAddress {
+  streetAddress?: string;
+  addressLocality: string;
+  addressCountry: string;
+  formatted: string;
+}
+
+export function resolveStudioAddress(
+  settings?: Partial<SiteSettings> | null
+): ResolvedStudioAddress {
+  const rawSettingsAddress = settings?.physicalAddress?.trim() || '';
+  const envAddress = readServerEnv('STUDIO_ADDRESS');
+  const streetAddress = isConfiguredContactValue(rawSettingsAddress)
+    ? rawSettingsAddress
+    : isConfiguredContactValue(envAddress)
+      ? envAddress
+      : undefined;
+
+  const addressLocality = readServerEnv('STUDIO_CITY') || DEFAULT_STUDIO_CITY;
+  const addressCountry = readServerEnv('STUDIO_COUNTRY') || DEFAULT_STUDIO_COUNTRY;
+  const formatted = streetAddress
+    ? `${streetAddress}, ${addressLocality}, ${addressCountry}`
+    : `${addressLocality}, ${addressCountry}`;
+
+  return {
+    ...(streetAddress ? { streetAddress } : {}),
+    addressLocality,
+    addressCountry,
+    formatted,
+  };
 }
 
 const PLATFORM_PROFILE_BUILDERS: Record<string, (cleanHandle: string) => string> = {

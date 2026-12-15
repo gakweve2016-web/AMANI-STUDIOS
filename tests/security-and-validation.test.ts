@@ -885,10 +885,82 @@ test('Agent-readiness: robots Content-Signal, Link header, llms.txt, Markdown ne
   assert.ok(schemaTypes.has('FAQPage'));
 
   const orgNode = parsedLd['@graph'].find((n) => n['@type'] === 'Organization')!;
+  const localBizNode = parsedLd['@graph'].find((n) => n['@type'] === 'LocalBusiness')!;
   assert.equal(orgNode.email, 'bookings@amanistudios.live');
   assert.ok(Array.isArray(orgNode.sameAs) && orgNode.sameAs.length >= 3);
+  assert.deepEqual(orgNode.address, {
+    '@type': 'PostalAddress',
+    addressLocality: 'Kigali',
+    addressCountry: 'RW',
+  });
+  assert.deepEqual(localBizNode.address, {
+    '@type': 'PostalAddress',
+    addressLocality: 'Kigali',
+    addressCountry: 'RW',
+  });
 
-  // 3. WebMCP tool registration on page load
+  // When phone & street address are configured in settings or env, both appear in JSON-LD
+  const ssrConfigured = buildSeoHtmlInjection(
+    rawHtml,
+    '/',
+    origin,
+    {
+      ...DEFAULT_SITE_SETTINGS,
+      contactPhone: '+250788000999',
+      physicalAddress: 'KG 123 St, Kimihurura',
+    },
+    DEFAULT_SERVICES,
+    DEFAULT_PRODUCTS
+  );
+  const configuredLd = JSON.parse(
+    ssrConfigured.html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]
+  ) as { '@graph': Array<Record<string, unknown>> };
+  const configuredLocalBiz = configuredLd['@graph'].find((n) => n['@type'] === 'LocalBusiness')!;
+  assert.equal(configuredLocalBiz.telephone, '+250788000999');
+  assert.deepEqual(configuredLocalBiz.address, {
+    '@type': 'PostalAddress',
+    streetAddress: 'KG 123 St, Kimihurura',
+    addressLocality: 'Kigali',
+    addressCountry: 'RW',
+  });
+
+  // STUDIO_PHONE & STUDIO_ADDRESS env fallbacks also populate telephone & streetAddress
+  const prevStudioPhone = process.env.STUDIO_PHONE;
+  const prevStudioAddress = process.env.STUDIO_ADDRESS;
+  try {
+    process.env.STUDIO_PHONE = '+250788111222';
+    process.env.STUDIO_ADDRESS = 'KN 45 Ave, Kiyovu';
+    const ssrEnv = buildSeoHtmlInjection(
+      rawHtml,
+      '/',
+      origin,
+      DEFAULT_SITE_SETTINGS,
+      DEFAULT_SERVICES,
+      DEFAULT_PRODUCTS
+    );
+    const envLd = JSON.parse(
+      ssrEnv.html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]
+    ) as { '@graph': Array<Record<string, unknown>> };
+    const envOrg = envLd['@graph'].find((n) => n['@type'] === 'Organization')!;
+    assert.equal(envOrg.telephone, '+250788111222');
+    assert.deepEqual(envOrg.address, {
+      '@type': 'PostalAddress',
+      streetAddress: 'KN 45 Ave, Kiyovu',
+      addressLocality: 'Kigali',
+      addressCountry: 'RW',
+    });
+  } finally {
+    if (prevStudioPhone === undefined) delete process.env.STUDIO_PHONE;
+    else process.env.STUDIO_PHONE = prevStudioPhone;
+    if (prevStudioAddress === undefined) delete process.env.STUDIO_ADDRESS;
+    else process.env.STUDIO_ADDRESS = prevStudioAddress;
+  }
+
+  // Favicon file and link exist cleanly
+  assert.equal(fs.existsSync(path.join(rootDir, 'public', 'favicon.ico')), true);
+  assert.ok(rawHtml.includes('href="/favicon.ico"'));
+
+  // 3. WebMCP tool registration on page load (registerTool and provideContext fallback) & declarative native forms
   const registered: Array<{ name: string; execute: (args: Record<string, unknown>) => unknown }> = [];
   const names = registerAmaniWebMcpTools({
     registerTool: (tool) => {
@@ -900,9 +972,37 @@ test('Agent-readiness: robots Content-Signal, Link header, llms.txt, Markdown ne
   assert.ok(names.includes('list_equipment_products'));
   const infoOut = registered.find((t) => t.name === 'get_studio_info')!.execute({}) as {
     email: string;
+    address: string;
     pages: { about: string; contact: string; privacy: string; terms: string };
   };
   assert.equal(infoOut.email, 'bookings@amanistudios.live');
+  assert.equal(infoOut.address, 'Kigali, RW');
   assert.ok(infoOut.pages.about.endsWith('/about'));
   assert.ok(infoOut.pages.contact.endsWith('/contact'));
+
+  let providedCount = 0;
+  const fallbackNames = registerAmaniWebMcpTools({
+    provideContext: ({ tools }) => {
+      providedCount = tools.length;
+    },
+  });
+  assert.equal(providedCount, 5);
+  assert.equal(fallbackNames.length, 5);
+
+  const bookingSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'public', 'BookingSection.tsx'),
+    'utf8'
+  );
+  const footerSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'public', 'ContactFooterSection.tsx'),
+    'utf8'
+  );
+  assert.equal(bookingSrc.includes('<motion.form'), false);
+  assert.ok(bookingSrc.includes('toolname="request_studio_booking"'));
+  assert.ok(bookingSrc.includes('name="fullName"'));
+  assert.ok(bookingSrc.includes('name="email"'));
+  assert.ok(bookingSrc.includes('name="service"'));
+  assert.equal(footerSrc.includes('<motion.form'), false);
+  assert.ok(footerSrc.includes('toolname="subscribe_studio_newsletter"'));
+  assert.ok(footerSrc.includes('name="email"'));
 });

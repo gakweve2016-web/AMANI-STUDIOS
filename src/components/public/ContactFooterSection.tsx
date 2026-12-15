@@ -283,60 +283,66 @@ export function ContactFooterSection() {
                     Subscribed. Thank you for joining our updates list.
                   </motion.p>
                 ) : (
-                  <motion.form
+                  <motion.div
                     key="newsletter-form"
                     initial={prefersReduced ? false : { opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    onSubmit={handleNewsletterSubmit}
-                    toolname="subscribe_studio_newsletter"
-                    tooldescription="Subscribe an email address to Amani Studio seasonal production updates and dispatches."
-                    className="space-y-2.5"
                   >
-                    <input
-                      type="text"
-                      tabIndex={-1}
-                      autoComplete="off"
-                      aria-hidden="true"
-                      value={nHoneypot}
-                      onChange={(e) => setNHoneypot(e.target.value)}
-                      className="hidden"
-                    />
-                    <input
-                      type="text"
-                      aria-label="Subscriber name (optional)"
-                      placeholder="Name (optional)"
-                      value={nName}
-                      onChange={(e) => setNName(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#18181B] border border-white/15 text-xs text-white placeholder:text-[#78716C] transition-colors duration-200 focus:outline-none focus:border-[#F59E0B]"
-                    />
-                    <input
-                      type="email"
-                      required
-                      aria-label="Email address for studio updates"
-                      placeholder="Email address *"
-                      value={nEmail}
-                      onChange={(e) => setNEmail(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#18181B] border border-white/15 text-xs text-white placeholder:text-[#78716C] transition-colors duration-200 focus:outline-none focus:border-[#F59E0B]"
-                    />
-                    <label className="flex items-start gap-2 text-[11px] text-[#A8A29E] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={nConsent}
-                        onChange={(e) => setNConsent(e.target.checked)}
-                        className="mt-0.5 accent-[#D97706]"
-                      />
-                      <span>I consent to receive occasional updates from {settings.companyName}.</span>
-                    </label>
-                    {nError && <p className="text-[11px] text-[#F87171]">{nError}</p>}
-                    <button
-                      type="submit"
-                      disabled={nSubmitting}
-                      className="btn-studio inline-flex items-center justify-center gap-1.5 w-full py-2.5 bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                    <form
+                      onSubmit={handleNewsletterSubmit}
+                      toolname="subscribe_studio_newsletter"
+                      tooldescription="Subscribe an email address to Amani Studio seasonal production updates and dispatches."
+                      className="space-y-2.5"
                     >
-                      {nSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>{nSubmitting ? 'Subscribing...' : 'Subscribe'}</span>
-                    </button>
-                  </motion.form>
+                      <input
+                        type="text"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        aria-hidden="true"
+                        value={nHoneypot}
+                        onChange={(e) => setNHoneypot(e.target.value)}
+                        className="hidden"
+                      />
+                      <input
+                        name="name"
+                        type="text"
+                        aria-label="Subscriber name (optional)"
+                        placeholder="Name (optional)"
+                        value={nName}
+                        onChange={(e) => setNName(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#18181B] border border-white/15 text-xs text-white placeholder:text-[#78716C] transition-colors duration-200 focus:outline-none focus:border-[#F59E0B]"
+                      />
+                      <input
+                        name="email"
+                        type="email"
+                        required
+                        aria-label="Email address for studio updates"
+                        placeholder="Email address *"
+                        value={nEmail}
+                        onChange={(e) => setNEmail(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#18181B] border border-white/15 text-xs text-white placeholder:text-[#78716C] transition-colors duration-200 focus:outline-none focus:border-[#F59E0B]"
+                      />
+                      <label className="flex items-start gap-2 text-[11px] text-[#A8A29E] cursor-pointer">
+                        <input
+                          name="consent"
+                          type="checkbox"
+                          checked={nConsent}
+                          onChange={(e) => setNConsent(e.target.checked)}
+                          className="mt-0.5 accent-[#D97706]"
+                        />
+                        <span>I consent to receive occasional updates from {settings.companyName}.</span>
+                      </label>
+                      {nError && <p className="text-[11px] text-[#F87171]">{nError}</p>}
+                      <button
+                        type="submit"
+                        disabled={nSubmitting}
+                        className="btn-studio inline-flex items-center justify-center gap-1.5 w-full py-2.5 bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {nSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{nSubmitting ? 'Subscribing...' : 'Subscribe'}</span>
+                      </button>
+                    </form>
+                  </motion.div>
                 )}
               </AnimatePresence>
             </div>

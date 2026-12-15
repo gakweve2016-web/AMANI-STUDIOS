@@ -5,6 +5,7 @@ import { DEFAULT_PRODUCTS, DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from '../li
 import {
   STUDIO_FAQS,
   resolveSocialProfileUrls,
+  resolveStudioAddress,
   resolveStudioEmail,
   resolveStudioPhone,
 } from '../lib/studioIdentity';
@@ -255,6 +256,7 @@ export function buildSeoHtmlInjection(
 
   const studioEmail = resolveStudioEmail(settings);
   const studioPhone = resolveStudioPhone(settings);
+  const studioAddress = resolveStudioAddress(settings);
   const sameAs = resolveSocialProfileUrls(settings.socialLinks);
   const publishedServices = (services || [])
     .filter((s) => s.published !== false)
@@ -271,12 +273,16 @@ export function buildSeoHtmlInjection(
   let ssrH1 = `${company} — ${settings.tagline || 'Creative Media, Sound & Event Production'}`;
   let ssrSummary = pageDesc;
 
-  const addressNode = isConfiguredContactValue(settings.physicalAddress)
-    ? {
-        '@type': 'PostalAddress',
-        streetAddress: settings.physicalAddress.trim(),
-      }
-    : undefined;
+  const addressNode: Record<string, unknown> = {
+    '@type': 'PostalAddress',
+    ...(studioAddress.streetAddress ? { streetAddress: studioAddress.streetAddress } : {}),
+    addressLocality: studioAddress.addressLocality,
+    addressCountry: studioAddress.addressCountry,
+  };
+
+  const resolvedAreaServed = isConfiguredContactValue(settings.serviceArea)
+    ? settings.serviceArea.trim()
+    : `${studioAddress.addressLocality}, Rwanda`;
 
   const contactPointNode = {
     '@type': 'ContactPoint',
@@ -295,10 +301,8 @@ export function buildSeoHtmlInjection(
     email: studioEmail,
     ...(studioPhone ? { telephone: studioPhone } : {}),
     ...(logoImage ? { logo: logoImage, image: logoImage } : {}),
-    ...(addressNode ? { address: addressNode } : {}),
-    ...(isConfiguredContactValue(settings.serviceArea)
-      ? { areaServed: settings.serviceArea.trim() }
-      : {}),
+    address: addressNode,
+    areaServed: resolvedAreaServed,
     contactPoint: contactPointNode,
     ...(sameAs.length > 0 ? { sameAs } : {}),
   };
@@ -312,10 +316,8 @@ export function buildSeoHtmlInjection(
     email: studioEmail,
     ...(studioPhone ? { telephone: studioPhone } : {}),
     ...(ogImage ? { image: ogImage } : {}),
-    ...(addressNode ? { address: addressNode } : {}),
-    ...(isConfiguredContactValue(settings.serviceArea)
-      ? { areaServed: settings.serviceArea.trim() }
-      : {}),
+    address: addressNode,
+    areaServed: resolvedAreaServed,
     contactPoint: contactPointNode,
     parentOrganization: { '@id': `${originUrl}/#organization` },
     ...(sameAs.length > 0 ? { sameAs } : {}),
@@ -330,10 +332,8 @@ export function buildSeoHtmlInjection(
     email: studioEmail,
     ...(studioPhone ? { telephone: studioPhone } : {}),
     ...(ogImage ? { image: ogImage } : {}),
-    ...(addressNode ? { address: addressNode } : {}),
-    ...(isConfiguredContactValue(settings.serviceArea)
-      ? { areaServed: settings.serviceArea.trim() }
-      : {}),
+    address: addressNode,
+    areaServed: resolvedAreaServed,
     ...(sameAs.length > 0 ? { sameAs } : {}),
   };
 
@@ -592,6 +592,16 @@ export function buildSeoHtmlInjection(
     `<meta property="og:description" content="${escapeAttr(pageDesc)}" />`
   );
 
+  if (isSafeSeoAssetUrl(settings.faviconUrl)) {
+    const resolvedFavicon = settings.faviconUrl.startsWith('http')
+      ? settings.faviconUrl
+      : `${originUrl}${settings.faviconUrl}`;
+    out = out.replace(
+      /<link\s+rel="icon"[^>]*\/?>/i,
+      `<link rel="icon" href="${escapeAttr(resolvedFavicon)}" />`
+    );
+  }
+
   const extraMetaLines = [
     `<link rel="canonical" href="${escapeAttr(canonicalUrl)}" />`,
     `<link rel="alternate" type="text/markdown" title="LLMs.txt" href="${escapeAttr(`${originUrl}/llms.txt`)}" />`,
@@ -604,9 +614,6 @@ export function buildSeoHtmlInjection(
     `<meta name="twitter:title" content="${escapeAttr(pageTitle)}" />`,
     `<meta name="twitter:description" content="${escapeAttr(pageDesc)}" />`,
     ogImage ? `<meta name="twitter:image" content="${escapeAttr(ogImage)}" />` : '',
-    isSafeSeoAssetUrl(settings.faviconUrl)
-      ? `<link rel="icon" href="${escapeAttr(settings.faviconUrl.startsWith('http') ? settings.faviconUrl : `${originUrl}${settings.faviconUrl}`)}" />`
-      : '',
     settings.googleSearchConsoleCode
       ? `<meta name="google-site-verification" content="${escapeAttr(settings.googleSearchConsoleCode)}" />`
       : '',
@@ -634,7 +641,7 @@ export function buildSeoHtmlInjection(
   const ssrFallbackHtml =
     cleanPath === APP_ROUTES.ADMIN || cleanPath.startsWith('/admin/')
       ? `<main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p></main>`
-      : `<header><nav aria-label="Studio Navigation"><a href="/">Home</a> <a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></nav></header><main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p><h2>Production Services</h2><ul>${serviceLinksHtml}</ul><h2>Studio Contact</h2><p>Email: <a href="mailto:${escapeAttr(studioEmail)}">${escapeHtmlText(studioEmail)}</a>${studioPhone ? ` · Phone: <a href="tel:${escapeAttr(studioPhone.replace(/[^+\d]/g, ''))}">${escapeHtmlText(studioPhone)}</a>` : ''}</p></main><footer><a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></footer>`;
+      : `<header><nav aria-label="Studio Navigation"><a href="/">Home</a> <a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></nav></header><main><h1>${escapeHtmlText(ssrH1)}</h1><p>${escapeHtmlText(ssrSummary)}</p><h2>Production Services</h2><ul>${serviceLinksHtml}</ul><h2>Studio Contact</h2><p>Email: <a href="mailto:${escapeAttr(studioEmail)}">${escapeHtmlText(studioEmail)}</a>${studioPhone ? ` · Phone: <a href="tel:${escapeAttr(studioPhone.replace(/[^+\d]/g, ''))}">${escapeHtmlText(studioPhone)}</a>` : ''} · Location: ${escapeHtmlText(studioAddress.formatted)}</p></main><footer><a href="/about">About Us</a> <a href="/contact">Contact Us</a> <a href="/privacy">Privacy Policy</a> <a href="/terms">Terms and Conditions</a></footer>`;
 
   out = out.replace('<!--SSR_META-->', extraMetaLines);
   out = out.replace('<!--SSR_JSONLD-->', jsonLdScript);

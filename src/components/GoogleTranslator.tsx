@@ -243,15 +243,15 @@ export function GoogleTranslator({
   const containerRef = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotion();
 
-  // Initialize Google Translate widget on mount so switching is instant,
-  // and immediately restore saved non-English cookie on initial load.
+  // Restore saved non-English selection on mount; defer third-party script load when English is active
   useEffect(() => {
     const saved = readSavedLanguage();
-    if (saved !== DEFAULT_PAGE_LANGUAGE) {
-      syncGoogTransCookies(saved);
+    if (saved === DEFAULT_PAGE_LANGUAGE) {
+      return;
     }
+    syncGoogTransCookies(saved);
     void loadGoogleTranslateEngine().then((combo) => {
-      if (combo && saved !== DEFAULT_PAGE_LANGUAGE && combo.value !== saved) {
+      if (combo && combo.value !== saved) {
         combo.value = saved;
         combo.dispatchEvent(new Event('change', { bubbles: true }));
       }
@@ -399,7 +399,12 @@ export function GoogleTranslator({
     >
       <motion.button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (!open) {
+            void loadGoogleTranslateEngine();
+          }
+          setOpen((prev) => !prev);
+        }}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Language selector: ${activeOption.label}`}

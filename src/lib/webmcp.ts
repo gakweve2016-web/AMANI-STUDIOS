@@ -1,6 +1,11 @@
 import { APP_ROUTES, getServiceDetailPath } from './routes';
 import { DEFAULT_PRODUCTS, DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS } from './seedData';
-import { resolveSocialProfileUrls, resolveStudioEmail, resolveStudioPhone } from './studioIdentity';
+import {
+  resolveSocialProfileUrls,
+  resolveStudioAddress,
+  resolveStudioEmail,
+  resolveStudioPhone,
+} from './studioIdentity';
 import { isConfiguredContactValue } from './validation';
 import type { ProductItem, ServiceItem, SiteSettings } from '../types/cms';
 import type { NavigatorModelContext, WebMcpToolDescriptor } from '../types/webmcp';
@@ -21,7 +26,8 @@ const DEFAULT_SNAPSHOT: WebMcpStudioSnapshot = {
 };
 
 let currentSnapshotGetter: () => WebMcpStudioSnapshot = () => DEFAULT_SNAPSHOT;
-let registeredOnContext: WeakSet<object> = new WeakSet();
+const registeredOnContext: WeakSet<object> = new WeakSet();
+let lifecycleListenersAttached = false;
 
 export function setWebMcpSnapshotGetter(getter: () => WebMcpStudioSnapshot): void {
   currentSnapshotGetter = getter;
@@ -42,7 +48,7 @@ export function buildAmaniWebMcpTools(
     {
       name: 'get_studio_info',
       description:
-        'Get official Amani Studio profile, contact email, telephone, service area, social profiles, and key navigation routes.',
+        'Get official Amani Studio profile, contact email, telephone, address, service area, social profiles, and key navigation routes.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -54,15 +60,19 @@ export function buildAmaniWebMcpTools(
         const origin = resolveOrigin(snap);
         const studioEmail = resolveStudioEmail(snap.settings);
         const studioPhone = resolveStudioPhone(snap.settings);
+        const studioAddress = resolveStudioAddress(snap.settings);
         return {
           name: snap.settings.companyName || 'Amani Studio',
           tagline: snap.settings.tagline,
           description: snap.settings.aboutDescription,
           email: studioEmail,
           ...(studioPhone ? { phone: studioPhone } : {}),
-          ...(isConfiguredContactValue(snap.settings.physicalAddress)
-            ? { address: snap.settings.physicalAddress }
-            : {}),
+          address: studioAddress.formatted,
+          addressDetails: {
+            ...(studioAddress.streetAddress ? { streetAddress: studioAddress.streetAddress } : {}),
+            addressLocality: studioAddress.addressLocality,
+            addressCountry: studioAddress.addressCountry,
+          },
           ...(isConfiguredContactValue(snap.settings.serviceArea)
             ? { serviceArea: snap.settings.serviceArea }
             : {}),
@@ -173,15 +183,19 @@ export function buildAmaniWebMcpTools(
         const allowed = raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/admin');
         const target = allowed ? raw : '/';
 
-        if (snap.onNavigate) {
-          snap.onNavigate(target);
-        } else if (typeof window !== 'undefined') {
-          if (target.startsWith('/#') && window.location.pathname === '/') {
-            const el = document.getElementById(target.slice(2));
-            el?.scrollIntoView({ behavior: 'smooth' });
-          } else {
-            window.location.assign(target);
+        try {
+          if (snap.onNavigate) {
+            snap.onNavigate(target);
+          } else if (typeof window !== 'undefined') {
+            if (target.startsWith('/#') && window.location.pathname === '/') {
+              const el = document.getElementById(target.slice(2));
+              el?.scrollIntoView({ behavior: 'smooth' });
+            } else {
+              window.location.assign(target);
+            }
           }
+        } catch {
+          // Ignore navigation errors in headless contexts
         }
         return { navigatedTo: target };
       },
@@ -208,11 +222,15 @@ export function buildAmaniWebMcpTools(
             ? args.service.trim().slice(0, 120)
             : 'Photography';
 
-        snap.onPrefillService?.(service);
-        if (snap.onNavigate) {
-          snap.onNavigate('/#booking');
-        } else if (typeof document !== 'undefined') {
-          document.getElementById('booking')?.scrollIntoView({ behavior: 'smooth' });
+        try {
+          snap.onPrefillService?.(service);
+          if (snap.onNavigate) {
+            snap.onNavigate('/#booking');
+          } else if (typeof document !== 'undefined') {
+            document.getElementById('booking')?.scrollIntoView({ behavior: 'smooth' });
+          }
+        } catch {
+          // Ignore scroll/navigation errors in headless contexts
         }
         return {
           status: 'prefilled',
@@ -224,38 +242,57 @@ export function buildAmaniWebMcpTools(
   ];
 }
 
-export function registerAmaniWebMcpTools(
-  modelContext?: NavigatorModelContext | null,
-  getSnapshot?: () => WebMcpStudioSnapshot
+function collectModelContexts(explicitContext?: NavigatorModelContext | null): NavigatorModelContext[] {
+  const contexts: NavigatorModelContext[] = [];
+  const pushUnique = (ctx?: NavigatorModelContext | null) => {
+    if (!ctx || typeof ctx !== 'object') return;
+    if (!contexts.includes(ctx)) {
+      contexts.push(ctx);
+    }
+  };
+
+  pushUnique(explicitContext);
+  if (typeof navigator !== 'undefined' && 'modelContext' in navigator) {
+    pushUnique(navigator.modelContext);
+  }
+  if (typeof document !== 'undefined' && 'modelContext' in document) {
+    pushUnique(document.modelContext);
+  }
+  return contexts;
+}
+
+function registerOnSingleContext(
+  ctx: NavigatorModelContext,
+  tools: WebMcpToolDescriptor[]
 ): string[] {
-  const ctx =
-    modelContext ??
-    (typeof navigator !== 'undefined' && 'modelContext' in navigator
-      ? navigator.modelContext
-      : undefined);
-
-  if (!ctx || typeof ctx.registerTool !== 'function') {
-    return [];
-  }
-
   if (registeredOnContext.has(ctx)) {
-    return buildAmaniWebMcpTools(getSnapshot).map((t) => t.name);
+    return tools.map((t) => t.name);
   }
 
-  const tools = buildAmaniWebMcpTools(getSnapshot);
   const registeredNames: string[] = [];
 
-  for (const tool of tools) {
-    try {
-      ctx.unregisterTool?.(tool.name);
-    } catch {
-      // Ignore if tool was not yet registered
+  if (typeof ctx.registerTool === 'function') {
+    for (const tool of tools) {
+      try {
+        ctx.unregisterTool?.(tool.name);
+      } catch {
+        // Ignore if tool was not yet registered
+      }
+      try {
+        ctx.registerTool(tool);
+        registeredNames.push(tool.name);
+      } catch {
+        // Ignore browser/sandbox registration collisions gracefully
+      }
     }
+  } else if (typeof ctx.provideContext === 'function') {
     try {
-      ctx.registerTool(tool);
-      registeredNames.push(tool.name);
+      ctx.provideContext({ tools });
+      for (const tool of tools) {
+        registeredNames.push(tool.name);
+      }
     } catch {
-      // Ignore browser/sandbox registration collisions gracefully
+      // Ignore browser/sandbox registration errors gracefully
     }
   }
 
@@ -266,7 +303,42 @@ export function registerAmaniWebMcpTools(
   return registeredNames;
 }
 
+export function registerAmaniWebMcpTools(
+  modelContext?: NavigatorModelContext | null,
+  getSnapshot?: () => WebMcpStudioSnapshot
+): string[] {
+  const contexts = collectModelContexts(modelContext);
+  if (contexts.length === 0) {
+    return [];
+  }
+
+  const tools = buildAmaniWebMcpTools(getSnapshot);
+  const allNames = new Set<string>();
+
+  for (const ctx of contexts) {
+    for (const name of registerOnSingleContext(ctx, tools)) {
+      allNames.add(name);
+    }
+  }
+
+  return Array.from(allNames);
+}
+
 export function initWebMcpOnPageLoad(): string[] {
-  if (typeof navigator === 'undefined') return [];
-  return registerAmaniWebMcpTools(navigator.modelContext);
+  if (typeof navigator === 'undefined' && typeof document === 'undefined') return [];
+
+  if (!lifecycleListenersAttached) {
+    lifecycleListenersAttached = true;
+    const retryRegister = () => {
+      registerAmaniWebMcpTools();
+    };
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', retryRegister, { once: true });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('load', retryRegister, { once: true });
+    }
+  }
+
+  return registerAmaniWebMcpTools();
 }

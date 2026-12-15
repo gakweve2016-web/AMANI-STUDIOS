@@ -24,6 +24,10 @@ declare global {
   interface Navigator {
     modelContext?: NavigatorModelContext;
   }
+
+  interface Document {
+    modelContext?: NavigatorModelContext;
+  }
 }
 
 declare module 'react' {

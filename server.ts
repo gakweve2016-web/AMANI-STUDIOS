@@ -668,6 +668,18 @@ async function startServer() {
     }
   });
 
+  app.get('/favicon.ico', (_req, res) => {
+    const publicFavicon = path.resolve(process.cwd(), 'public', 'favicon.ico');
+    const distFavicon = path.resolve(process.cwd(), 'dist', 'favicon.ico');
+    const target = fs.existsSync(publicFavicon) ? publicFavicon : distFavicon;
+    if (fs.existsSync(target)) {
+      res.setHeader('Content-Type', 'image/x-icon');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(target);
+    }
+    return res.status(204).end();
+  });
+
   app.get('/robots.txt', (req, res) => {
     const origin = getOriginUrl(req);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
