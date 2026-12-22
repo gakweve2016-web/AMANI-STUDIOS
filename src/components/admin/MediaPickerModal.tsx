@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Film, Link2, Play, SlidersHorizontal, Upload, X } from 'lucide-react';
+import { ArrowLeft, Check, Film, Link2, Play, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
 import { DEFAULT_MEDIA_FRAMING, normalizeMediaFraming } from '../../lib/mediaFraming';
 import { getYouTubeThumbnailUrl, isYouTubeUrl } from '../../lib/youtube';
@@ -28,8 +28,18 @@ export function MediaPickerModal({
   allowOrientation = true,
   defaultAspectClass = 'aspect-[4/3]',
 }: MediaPickerModalProps) {
-  const { mediaAssets, uploadMediaFiles, addYouTubeVideoAsset, updateMediaMetadata } = useCms();
+  const {
+    mediaAssets,
+    mediaUsageMap,
+    adminRole,
+    uploadMediaFiles,
+    addYouTubeVideoAsset,
+    updateMediaMetadata,
+    deleteMediaAsset,
+  } = useCms();
+  const canDeleteMedia = adminRole === 'owner' || adminRole === 'admin';
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [savingFraming, setSavingFraming] = useState(false);
@@ -40,12 +50,37 @@ export function MediaPickerModal({
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeTitle, setYoutubeTitle] = useState('');
   const [savingYoutube, setSavingYoutube] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadInFlightRef = useRef(false);
+
+  const availableCategories = useMemo(() => {
+    const base = new Set<string>([
+      'All',
+      'Hero Slides',
+      'Services',
+      'Promotions',
+      'Products',
+      'Gallery',
+      'Team',
+      'Testimonials',
+      'About & Studio',
+      'Branding',
+      'General',
+    ]);
+    if (defaultCategory) base.add(defaultCategory);
+    mediaAssets.forEach((a) => {
+      if (a.category) base.add(a.category);
+    });
+    return Array.from(base);
+  }, [mediaAssets, defaultCategory]);
 
   const filtered = useMemo(() => {
     return mediaAssets.filter((a) => {
       if (!allowVideo && a.mediaType === 'video') return false;
+      if (categoryFilter !== 'All' && a.category !== categoryFilter) return false;
       if (!search.trim()) return true;
       const q = search.toLowerCase();
       return (
@@ -54,7 +89,7 @@ export function MediaPickerModal({
         a.altText.toLowerCase().includes(q)
       );
     });
-  }, [mediaAssets, allowVideo, search]);
+  }, [mediaAssets, allowVideo, categoryFilter, search]);
 
   useEffect(() => {
     if (!open) return;
@@ -152,6 +187,21 @@ export function MediaPickerModal({
     }
   };
 
+  const handleDeleteAsset = async (asset: MediaAsset) => {
+    setDeletingId(asset.id);
+    setUploadError('');
+    try {
+      const usedIn = mediaUsageMap[asset.id] || [];
+      await deleteMediaAsset(asset, { detachReferences: usedIn.length > 0 });
+      setConfirmDeleteId(null);
+      if (selectedAsset?.id === asset.id) setSelectedAsset(null);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to delete media asset.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -159,7 +209,23 @@ export function MediaPickerModal({
       aria-label="Select Media Asset"
       className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
     >
-      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] max-w-4xl w-full max-h-[88vh] flex flex-col">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(true);
+        }}
+        onDragLeave={() => setIsDraggingOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(false);
+          if (!selectedAsset && e.dataTransfer.files?.length) {
+            void handleUpload(e.dataTransfer.files);
+          }
+        }}
+        className={`bg-[var(--studio-surface)] border max-w-4xl w-full max-h-[88vh] flex flex-col transition-colors ${
+          isDraggingOver ? 'border-[#B45309]' : 'border-[var(--studio-border)]'
+        }`}
+      >
         <div className="px-6 py-4 border-b border-[var(--studio-border)] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             {selectedAsset && (
@@ -203,45 +269,64 @@ export function MediaPickerModal({
         </div>
 
         {!selectedAsset && (
-          <div className="px-6 py-3 border-b border-[var(--studio-border)] bg-[var(--studio-surface-muted)] flex flex-wrap items-center justify-between gap-3">
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search filename, category, or alt text..."
-              className="flex-1 min-w-[200px] px-3 py-2 bg-[var(--studio-surface)] text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] border border-[var(--studio-border-strong)] text-sm focus:outline-none focus:border-[var(--studio-bronze)]"
-            />
+          <div className="px-6 py-3 border-b border-[var(--studio-border)] bg-[var(--studio-surface-muted)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search filename, category, or alt text..."
+                className="flex-1 min-w-[200px] px-3 py-2 bg-[var(--studio-surface)] text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] border border-[var(--studio-border-strong)] text-sm focus:outline-none focus:border-[var(--studio-bronze)]"
+              />
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
-              className="hidden"
-              onChange={(e) => void handleUpload(e.target.files)}
-            />
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{uploading ? `Uploading ${uploadProgress}%...` : 'Upload Photograph'}</span>
-            </button>
-
-            {allowVideo && (
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/x-icon,image/vnd.microsoft.icon"
+                className="hidden"
+                onChange={(e) => void handleUpload(e.target.files)}
+              />
               <button
                 type="button"
-                onClick={() => {
-                  setUploadError('');
-                  setYoutubeMode((prev) => !prev);
-                }}
-                className="inline-flex items-center gap-2 px-3.5 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] hover:border-[var(--studio-bronze)] text-[var(--studio-ink)] text-xs font-semibold cursor-pointer"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
-                <Link2 className="w-3.5 h-3.5 text-[var(--studio-bronze)]" />
-                <span>Insert YouTube Link</span>
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploading ? `Uploading ${uploadProgress}%...` : 'Upload Photograph'}</span>
               </button>
-            )}
+
+              {allowVideo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadError('');
+                    setYoutubeMode((prev) => !prev);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] hover:border-[var(--studio-bronze)] text-[var(--studio-ink)] text-xs font-semibold cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-[var(--studio-bronze)]" />
+                  <span>Insert YouTube Link</span>
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {availableCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                    categoryFilter === cat
+                      ? 'bg-[var(--studio-primary-bg)] text-[var(--studio-primary-text)]'
+                      : 'bg-[var(--studio-surface)] text-[var(--studio-ink-muted)] hover:text-[var(--studio-ink)] border border-[var(--studio-border)]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -327,10 +412,29 @@ export function MediaPickerModal({
               </button>
             </div>
           </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center space-y-2 overflow-y-auto">
+            <p className="text-sm font-medium text-[var(--studio-ink)]">
+              No images found for this filter.
+            </p>
+            <p className="text-xs text-[var(--studio-ink-subtle)]">
+              Upload a new photograph above or switch to &ldquo;All&rdquo; categories.
+            </p>
+            {categoryFilter !== 'All' && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('All')}
+                className="mt-2 px-3.5 py-1.5 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer"
+              >
+                Show All Categories
+              </button>
+            )}
+          </div>
         ) : (
           <div className="p-6 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
             {filtered.map((asset) => {
               const isYoutube = asset.mediaType === 'video' && isYouTubeUrl(asset.url);
+              const isConfirmingDelete = confirmDeleteId === asset.id;
               const videoPoster =
                 asset.thumbnailUrl || (isYoutube ? getYouTubeThumbnailUrl(asset.url) || '' : '');
               return (
@@ -397,23 +501,58 @@ export function MediaPickerModal({
                   </div>
                 </button>
                 <div className="px-2.5 pb-2.5 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openFramingStep(asset)}
-                    className="text-[11px] font-medium text-[var(--studio-bronze)] hover:text-[var(--studio-bronze-hover)] cursor-pointer"
-                  >
-                    Adjust Fit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelect(asset);
-                      onClose();
-                    }}
-                    className="text-[11px] font-semibold text-[var(--studio-ink)] hover:text-[var(--studio-bronze)] cursor-pointer"
-                  >
-                    Quick Select
-                  </button>
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center justify-between w-full gap-1">
+                      <button
+                        type="button"
+                        disabled={deletingId === asset.id}
+                        onClick={() => void handleDeleteAsset(asset)}
+                        className="text-[11px] font-semibold text-[#DC2626] dark:text-[#F87171] hover:underline cursor-pointer"
+                      >
+                        {deletingId === asset.id ? 'Deleting...' : 'Confirm Delete'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-[11px] text-[var(--studio-ink-subtle)] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openFramingStep(asset)}
+                        className="text-[11px] font-medium text-[var(--studio-bronze)] hover:text-[var(--studio-bronze-hover)] cursor-pointer"
+                      >
+                        Adjust Fit
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelect(asset);
+                            onClose();
+                          }}
+                          className="text-[11px] font-semibold text-[var(--studio-ink)] hover:text-[var(--studio-bronze)] cursor-pointer"
+                        >
+                          Select
+                        </button>
+                        {canDeleteMedia && (
+                          <button
+                            type="button"
+                            title="Delete from library"
+                            aria-label={`Delete ${asset.filename}`}
+                            onClick={() => setConfirmDeleteId(asset.id)}
+                            className="p-0.5 text-[var(--studio-ink-muted)] hover:text-[#DC2626] dark:hover:text-[#F87171] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
               );

@@ -18,12 +18,27 @@ const MEDIA_CATEGORIES = [
   'Hero Slides',
   'Services',
   'Promotions',
+  'Products',
   'Gallery',
   'Team',
+  'Testimonials',
   'About & Studio',
   'Branding',
   'General',
 ];
+
+function extractErrorMessage(err: unknown): string {
+  if (!(err instanceof Error)) return '';
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string };
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+  } catch {
+    // Plain error message
+  }
+  return err.message.trim();
+}
 
 export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
   const {
@@ -57,6 +72,11 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
   const [editCat, setEditCat] = useState('');
   const [editFraming, setEditFraming] = useState<MediaFraming>(DEFAULT_MEDIA_FRAMING);
   const [confirmDelete, setConfirmDelete] = useState<MediaAsset | null>(null);
+  const [detachOnDelete, setDetachOnDelete] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [youtubeFormOpen, setYoutubeFormOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeTitle, setYoutubeTitle] = useState('');
@@ -75,17 +95,23 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
   } = useVerifiedMediaUrl(previewAsset?.url, previewAsset?.mediaType || 'image');
 
   useEffect(() => {
-    if (!previewAsset && !editingAsset && !confirmDelete) return;
+    if (!previewAsset && !editingAsset && !confirmDelete && !confirmBulkDelete) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (confirmDelete) setConfirmDelete(null);
+        if (confirmBulkDelete) setConfirmBulkDelete(false);
+        else if (confirmDelete) setConfirmDelete(null);
         else if (editingAsset) setEditingAsset(null);
         else if (previewAsset) setPreviewAsset(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewAsset, editingAsset, confirmDelete]);
+  }, [previewAsset, editingAsset, confirmDelete, confirmBulkDelete]);
+
+  useEffect(() => {
+    const validIds = new Set(mediaAssets.map((a) => a.id));
+    setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [mediaAssets]);
 
   const legacyBlobCount = useMemo(
     () =>
@@ -173,13 +199,60 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
   };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDelete) return;
+    if (!confirmDelete || deleting) return;
+    setDeleting(true);
     try {
-      await deleteMediaAsset(confirmDelete);
-      onNotify('success', `Deleted "${confirmDelete.filename}" from Media Library.`);
+      const usedIn = mediaUsageMap[confirmDelete.id] || [];
+      const result = await deleteMediaAsset(confirmDelete, {
+        detachReferences: usedIn.length > 0 && detachOnDelete,
+      });
+      const notes: string[] = [];
+      if (result.detachedCount > 0) notes.push(`cleared from ${result.detachedCount} slot(s)`);
+      if (result.hiddenCount > 0) notes.push(`hidden ${result.hiddenCount} Hero/Gallery item(s)`);
+      onNotify(
+        'success',
+        `Deleted "${confirmDelete.filename}" from Media Library${
+          notes.length > 0 ? ` (${notes.join(', ')})` : ''
+        }.`
+      );
+      setSelectedIds((prev) => prev.filter((id) => id !== confirmDelete.id));
       setConfirmDelete(null);
-    } catch {
-      onNotify('error', 'Failed to delete media asset.');
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to delete media asset: ${detail}` : 'Failed to delete media asset.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (selectedIds.length === 0 || deleting) return;
+    setDeleting(true);
+    const targets = mediaAssets.filter((a) => selectedIds.includes(a.id));
+    let deletedCount = 0;
+    let failedCount = 0;
+    try {
+      for (const asset of targets) {
+        try {
+          const usedIn = mediaUsageMap[asset.id] || [];
+          await deleteMediaAsset(asset, { detachReferences: usedIn.length > 0 });
+          deletedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+      setSelectedIds([]);
+      setConfirmBulkDelete(false);
+      if (failedCount > 0) {
+        onNotify(
+          'error',
+          `Deleted ${deletedCount} image(s); ${failedCount} failed. Check permissions or storage status.`
+        );
+      } else {
+        onNotify('success', `Deleted ${deletedCount} image(s) from Media Library.`);
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -206,14 +279,32 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
 
   return (
     <div className="space-y-6">
-      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 space-y-4">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(true);
+        }}
+        onDragLeave={() => setIsDraggingOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(false);
+          if (e.dataTransfer.files?.length) {
+            void handleUploadFiles(e.dataTransfer.files);
+          }
+        }}
+        className={`bg-[var(--studio-surface)] border p-6 space-y-4 transition-colors ${
+          isDraggingOver
+            ? 'border-[#B45309] bg-[var(--studio-warning-bg)]'
+            : 'border-[var(--studio-border)]'
+        }`}
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-[var(--studio-ink)]">
               Centralized Media Library
             </h2>
             <p className="text-xs text-[var(--studio-ink-subtle)] mt-0.5">
-              Upload, replace, categorize, and track photographs on Hostinger persistent storage (JPEG, PNG, WebP, max 15 MB) and YouTube showcase links.
+              Drag &amp; drop or upload photographs to Hostinger persistent storage (JPEG, PNG, WebP, AVIF, GIF, ICO, max 15 MB), replace existing files, or delete images cleanly.
             </p>
           </div>
 
@@ -235,14 +326,14 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
               ref={uploadInputRef}
               type="file"
               multiple
-              accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+              accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/x-icon,image/vnd.microsoft.icon"
               className="hidden"
               onChange={(e) => void handleUploadFiles(e.target.files)}
             />
             <input
               ref={replaceInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+              accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/x-icon,image/vnd.microsoft.icon"
               className="hidden"
               onChange={(e) => void handleReplaceFile(e.target.files)}
             />
@@ -440,18 +531,114 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
             className="px-3 py-1.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] text-xs min-w-[210px]"
           />
         </div>
+        {canDeleteMedia && filtered.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--studio-border)] text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const unusedIds = filtered
+                    .filter((a) => (mediaUsageMap[a.id] || []).length === 0)
+                    .map((a) => a.id);
+                  if (unusedIds.length === 0) {
+                    onNotify('success', 'No unused images in the current view.');
+                    return;
+                  }
+                  setSelectedIds(unusedIds);
+                }}
+                className="text-[var(--studio-bronze)] hover:underline font-medium cursor-pointer"
+              >
+                Select Unused
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIds(
+                    selectedIds.length === filtered.length ? [] : filtered.map((a) => a.id)
+                  )
+                }
+                className="text-[var(--studio-ink-secondary)] hover:text-[var(--studio-ink)] cursor-pointer"
+              >
+                {selectedIds.length === filtered.length ? 'Clear Selection' : 'Select All Visible'}
+              </button>
+              {selectedIds.length > 0 && (
+                <span className="font-mono text-[var(--studio-ink-subtle)]">
+                  {selectedIds.length} selected
+                </span>
+              )}
+            </div>
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selectedIds.length})
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
+      {filtered.length === 0 ? (
+        <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-10 text-center space-y-3">
+          <p className="text-sm font-medium text-[var(--studio-ink)]">
+            {mediaAssets.length === 0
+              ? 'No media assets in the library yet.'
+              : 'No images match the current category or search filter.'}
+          </p>
+          <p className="text-xs text-[var(--studio-ink-subtle)]">
+            Upload new photographs above or clear your filter to view all assets.
+          </p>
+          {(categoryFilter !== 'All' || search.trim()) && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryFilter('All');
+                setSearch('');
+              }}
+              className="px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:border-[var(--studio-bronze)] cursor-pointer"
+            >
+              Show All Media
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
         {filtered.map((asset) => {
           const usedIn = mediaUsageMap[asset.id] || [];
           const isYoutube = asset.mediaType === 'video' && isYouTubeUrl(asset.url);
+          const isSelected = selectedIds.includes(asset.id);
           const videoPoster =
             asset.thumbnailUrl || (isYoutube ? getYouTubeThumbnailUrl(asset.url) || '' : '');
           return (
-            <div key={asset.id} className="bg-[var(--studio-surface)] border border-[var(--studio-border)] flex flex-col justify-between">
+            <div
+              key={asset.id}
+              className={`bg-[var(--studio-surface)] border flex flex-col justify-between ${
+                isSelected ? 'border-[#B45309]' : 'border-[var(--studio-border)]'
+              }`}
+            >
               <div>
                 <div className="aspect-[4/3] bg-[#141413] overflow-hidden relative group">
+                  {canDeleteMedia && (
+                    <label
+                      className="absolute top-2 left-2 z-10 flex items-center justify-center w-6 h-6 bg-black/65 border border-white/40 cursor-pointer"
+                      aria-label={`Select ${asset.filename}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) => {
+                          setSelectedIds((prev) =>
+                            e.target.checked
+                              ? [...prev, asset.id]
+                              : prev.filter((id) => id !== asset.id)
+                          );
+                        }}
+                        className="accent-[#B45309] cursor-pointer"
+                      />
+                    </label>
+                  )}
                   {asset.mediaType === 'video' ? (
                     videoPoster ? (
                       <>
@@ -579,7 +766,10 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
                     <button
                       type="button"
                       title="Delete Asset"
-                      onClick={() => setConfirmDelete(asset)}
+                      onClick={() => {
+                        setDetachOnDelete(true);
+                        setConfirmDelete(asset);
+                      }}
                       className="p-1.5 text-[var(--studio-ink-muted)] hover:text-[#DC2626] dark:hover:text-[#F87171] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -591,6 +781,7 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
           );
         })}
       </div>
+      )}
 
       {/* Preview Modal */}
       {previewAsset && (
@@ -762,15 +953,28 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
               Delete <strong className="text-[var(--studio-ink)]">{confirmDelete.filename}</strong> permanently?
             </p>
             {(mediaUsageMap[confirmDelete.id] || []).length > 0 && (
-              <div className="p-3 bg-[var(--studio-warning-bg)] border border-[var(--studio-warning-border)] text-xs text-[var(--studio-warning-text)]">
-                Warning: This asset is currently referenced by:{' '}
-                <strong>{(mediaUsageMap[confirmDelete.id] || []).join(', ')}</strong>. Consider
-                using <strong>Replace File</strong> instead so public pages stay complete.
+              <div className="space-y-3">
+                <div className="p-3 bg-[var(--studio-warning-bg)] border border-[var(--studio-warning-border)] text-xs text-[var(--studio-warning-text)]">
+                  This asset is currently used in:{' '}
+                  <strong>{(mediaUsageMap[confirmDelete.id] || []).join(', ')}</strong>.
+                </div>
+                <label className="flex items-start gap-2 text-xs text-[var(--studio-ink-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={detachOnDelete}
+                    onChange={(e) => setDetachOnDelete(e.target.checked)}
+                    className="mt-0.5 accent-[#B45309]"
+                  />
+                  <span>
+                    Automatically clear this image from optional sections (Logo, Favicon, About, OG Image, Services, Offers, Products, Team, Testimonials) and hide any referencing Hero Slide or Gallery tile until replaced.
+                  </span>
+                </label>
               </div>
             )}
             <div className="flex justify-end gap-3">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setConfirmDelete(null)}
                 className="px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer"
               >
@@ -778,10 +982,50 @@ export function AdminMediaLibrary({ onNotify }: AdminMediaLibraryProps) {
               </button>
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => void handleConfirmDelete()}
-                className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
               >
-                Delete Permanently
+                {deleting ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Dialog */}
+      {confirmBulkDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-semibold text-[var(--studio-ink)]">Delete Selected Media</h3>
+            <p className="text-sm text-[var(--studio-ink-muted)]">
+              Permanently delete <strong className="text-[var(--studio-ink)]">{selectedIds.length}</strong> selected asset(s)?
+            </p>
+            {selectedIds.some((id) => (mediaUsageMap[id] || []).length > 0) && (
+              <div className="p-3 bg-[var(--studio-warning-bg)] border border-[var(--studio-warning-border)] text-xs text-[var(--studio-warning-text)]">
+                Some selected assets are currently used on the website. Their references will be cleared from optional slots, and referencing Hero Slides or Gallery items will be hidden until replaced.
+              </div>
+            )}
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmBulkDelete(false)}
+                className="px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmBulkDelete()}
+                className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                {deleting ? 'Deleting...' : `Delete ${selectedIds.length} Asset(s)`}
               </button>
             </div>
           </div>

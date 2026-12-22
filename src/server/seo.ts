@@ -233,62 +233,75 @@ async function fetchPublicCmsFromFirestore(): Promise<PublicCmsCacheData> {
       }
     }
 
-    if (rawSlides && rawSlides.length > 0) {
-      const defaultSlide6 = DEFAULT_HERO_SLIDES.find((s) => s.id === 'slide_6');
-      heroSlides = rawSlides.map((slide) => {
-        if (
-          slide.id === 'slide_6' &&
-          defaultSlide6 &&
-          slide.imageUrl === '/src/assets/images/offer_sound_events_1795005477102.jpg'
-        ) {
-          return {
-            ...slide,
-            mediaId: defaultSlide6.mediaId,
-            imageUrl: defaultSlide6.imageUrl,
-            altText: defaultSlide6.altText,
-          };
-        }
-        return slide;
-      });
+    if (rawSlides) {
+      if (rawSlides.length > 0) {
+        const defaultSlide6 = DEFAULT_HERO_SLIDES.find((s) => s.id === 'slide_6');
+        heroSlides = rawSlides.map((slide) => {
+          if (
+            slide.id === 'slide_6' &&
+            defaultSlide6 &&
+            slide.imageUrl === '/src/assets/images/offer_sound_events_1795005477102.jpg'
+          ) {
+            return {
+              ...slide,
+              mediaId: defaultSlide6.mediaId,
+              imageUrl: defaultSlide6.imageUrl,
+              altText: defaultSlide6.altText,
+            };
+          }
+          return slide;
+        });
+      } else if (isSeeded) {
+        heroSlides = [];
+      }
     }
 
-    if (rawServices && rawServices.length > 0) {
-      const published = rawServices.filter((s) => s.published !== false);
-      const existingIds = new Set(rawServices.map((s) => s.id));
-      const existingSlugs = new Set(rawServices.map((s) => s.slug));
+    if (rawServices) {
+      if (rawServices.length > 0) {
+        const published = rawServices.filter((s) => s.published !== false);
+        const existingIds = new Set(rawServices.map((s) => s.id));
+        const existingSlugs = new Set(rawServices.map((s) => s.slug));
 
-      const missingBuiltIn = DEFAULT_SERVICES.filter(
-        (def) =>
-          (def.id === 'svc_livestreaming' ||
-            def.id === 'svc_promotional_materials' ||
-            def.id === 'svc_ai_content') &&
-          !existingIds.has(def.id) &&
-          !existingSlugs.has(def.slug)
-      );
-      services =
-        missingBuiltIn.length > 0
-          ? [...published, ...missingBuiltIn].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
-          : published;
+        const missingBuiltIn = DEFAULT_SERVICES.filter(
+          (def) =>
+            (def.id === 'svc_livestreaming' ||
+              def.id === 'svc_promotional_materials' ||
+              def.id === 'svc_ai_content') &&
+            !existingIds.has(def.id) &&
+            !existingSlugs.has(def.slug)
+        );
+        services =
+          missingBuiltIn.length > 0
+            ? [...published, ...missingBuiltIn].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+            : published;
+      } else if (isSeeded) {
+        services = [];
+      }
     }
 
-    if (rawOffers && rawOffers.length > 0) {
-      offers = rawOffers;
+    if (rawOffers) {
+      if (rawOffers.length > 0) offers = rawOffers;
+      else if (isSeeded) offers = [];
     }
 
-    if (rawProducts && rawProducts.length > 0) {
-      products = rawProducts.filter((p) => p.published !== false);
+    if (rawProducts) {
+      if (rawProducts.length > 0) products = rawProducts.filter((p) => p.published !== false);
+      else if (isSeeded) products = [];
     }
 
-    if (rawTeam && rawTeam.length > 0) {
-      team = rawTeam;
+    if (rawTeam) {
+      if (rawTeam.length > 0) team = rawTeam;
+      else if (isSeeded) team = [];
     }
 
-    if (rawGallery && rawGallery.length > 0) {
-      gallery = rawGallery;
+    if (rawGallery) {
+      if (rawGallery.length > 0) gallery = rawGallery;
+      else if (isSeeded) gallery = [];
     }
 
-    if (rawTestimonials && rawTestimonials.length > 0) {
-      testimonials = rawTestimonials;
+    if (rawTestimonials) {
+      if (rawTestimonials.length > 0) testimonials = rawTestimonials;
+      else if (isSeeded) testimonials = [];
     }
   } catch {
     // Fallback gracefully to defaults if network/database unavailable during startup

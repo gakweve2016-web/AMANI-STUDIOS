@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -13,6 +13,7 @@ import {
   Plus,
   Save,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
 import { getAspectClassForOrientation, normalizeMediaFraming } from '../../lib/mediaFraming';
@@ -54,11 +55,42 @@ function extractErrorMessage(err: unknown): string {
 }
 
 export function AdminServicesEditor({ onNotify }: PanelProps) {
-  const { services, settings, adminRole, saveService, deleteService } = useCms();
+  const { services, settings, adminRole, saveService, deleteService, uploadMediaFiles } = useCms();
   const canDelete = adminRole === 'owner' || adminRole === 'admin';
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const [deliverablesText, setDeliverablesText] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadImage = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !editing) return;
+    setUploadingImage(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Services');
+      if (created[0]) {
+        const asset = created[0];
+        setEditing((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaId: asset.id,
+                imageUrl: asset.url,
+                altText: asset.altText || prev.title,
+                framing: normalizeMediaFraming(asset.framing),
+              }
+            : prev
+        );
+        onNotify('success', 'Service image uploaded. Click "Save Service" to apply.');
+      }
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to upload image: ${detail}` : 'Failed to upload service image.');
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
     if (!editing || pickerOpen) return;
@@ -275,9 +307,9 @@ export function AdminServicesEditor({ onNotify }: PanelProps) {
             </div>
 
             <div className="space-y-3">
-              <div className="flex items-center gap-4">
-                {editing.imageUrl && (
-                  <div className="w-24 h-16 overflow-hidden border border-[var(--studio-border)] bg-[#141413]">
+              <div className="flex flex-wrap items-center gap-4">
+                {editing.imageUrl ? (
+                  <div className="w-24 h-16 overflow-hidden border border-[var(--studio-border)] bg-[#141413] shrink-0">
                     <MediaFrame
                       src={editing.imageUrl}
                       alt={editing.title || 'Service preview'}
@@ -287,14 +319,52 @@ export function AdminServicesEditor({ onNotify }: PanelProps) {
                       lazy={false}
                     />
                   </div>
+                ) : (
+                  <div className="w-24 h-16 border border-dashed border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] flex items-center justify-center text-[10px] font-mono text-[var(--studio-ink-subtle)] shrink-0">
+                    No Image
+                  </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> Select Service Image
-                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                  className="hidden"
+                  onChange={(e) => void handleUploadImage(e.target.files)}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingImage}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingImage ? 'Uploading...' : editing.imageUrl ? 'Replace Image' : 'Upload Image'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Library
+                  </button>
+                  {editing.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          mediaId: '',
+                          imageUrl: '',
+                          framing: undefined,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-danger-border)] text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove Image
+                    </button>
+                  )}
+                </div>
               </div>
               {editing.imageUrl && (
                 <MediaFramingControls
@@ -375,10 +445,41 @@ export function AdminServicesEditor({ onNotify }: PanelProps) {
 }
 
 export function AdminOffersEditor({ onNotify }: PanelProps) {
-  const { offers, settings, adminRole, saveOffer, deleteOffer } = useCms();
+  const { offers, settings, adminRole, saveOffer, deleteOffer, uploadMediaFiles } = useCms();
   const canDelete = adminRole === 'owner' || adminRole === 'admin';
   const [editing, setEditing] = useState<PromotionalOffer | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadImage = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !editing) return;
+    setUploadingImage(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Promotions');
+      if (created[0]) {
+        const asset = created[0];
+        setEditing((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaId: asset.id,
+                imageUrl: asset.url,
+                altText: asset.altText || prev.title,
+                framing: normalizeMediaFraming(asset.framing),
+              }
+            : prev
+        );
+        onNotify('success', 'Offer image uploaded. Click "Save Offer" to apply.');
+      }
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to upload image: ${detail}` : 'Failed to upload offer image.');
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
     if (!editing || pickerOpen) return;
@@ -570,14 +671,66 @@ export function AdminOffersEditor({ onNotify }: PanelProps) {
             </div>
 
             <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> {editing.imageUrl ? 'Change Image' : 'Pick Offer Image'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  {editing.imageUrl ? (
+                    <div className="w-24 h-16 overflow-hidden border border-[var(--studio-border)] bg-[#141413] shrink-0">
+                      <MediaFrame
+                        src={editing.imageUrl}
+                        alt={editing.title || 'Offer preview'}
+                        framing={editing.framing}
+                        className="w-full h-full"
+                        imgClassName="w-full h-full object-cover"
+                        lazy={false}
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-24 h-16 border border-dashed border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] flex items-center justify-center text-[10px] font-mono text-[var(--studio-ink-subtle)] shrink-0">
+                      No Image
+                    </div>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                    className="hidden"
+                    onChange={(e) => void handleUploadImage(e.target.files)}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={uploadingImage}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadingImage ? 'Uploading...' : editing.imageUrl ? 'Replace Image' : 'Upload Image'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" /> Library
+                    </button>
+                    {editing.imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing({
+                            ...editing,
+                            mediaId: '',
+                            imageUrl: '',
+                            framing: undefined,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-danger-border)] text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove Image
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <label className="inline-flex items-center gap-2 text-xs text-[var(--studio-ink)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -634,11 +787,22 @@ export function AdminOffersEditor({ onNotify }: PanelProps) {
 }
 
 export function AdminGalleryEditor({ onNotify }: PanelProps) {
-  const { gallery, adminRole, saveGalleryItem, deleteGalleryItem, swapGalleryOrder } = useCms();
+  const {
+    gallery,
+    adminRole,
+    saveGalleryItem,
+    deleteGalleryItem,
+    swapGalleryOrder,
+    uploadMediaFiles,
+  } = useCms();
   const canDelete = adminRole === 'owner' || adminRole === 'admin';
   const [editing, setEditing] = useState<GalleryItem | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [youtubeInput, setYoutubeInput] = useState('');
+  const [quickUploading, setQuickUploading] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const quickUploadRef = useRef<HTMLInputElement | null>(null);
+  const modalUploadRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!editing || pickerOpen) return;
@@ -648,6 +812,78 @@ export function AdminGalleryEditor({ onNotify }: PanelProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editing, pickerOpen]);
+
+  const handleQuickUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setQuickUploading(true);
+    try {
+      const created = await uploadMediaFiles(Array.from(files), 'Gallery');
+      let order = gallery.length + 1;
+      for (const asset of created) {
+        const cleanTitle = (asset.filename || 'Studio Photo')
+          .replace(/\.[^.]+$/, '')
+          .replace(/[-_]+/g, ' ')
+          .trim() || 'Studio Photo';
+        await saveGalleryItem({
+          id: '',
+          title: cleanTitle,
+          category: 'Photography',
+          caption: '',
+          mediaType: asset.mediaType || 'image',
+          mediaId: asset.id,
+          imageUrl: asset.url,
+          thumbnailUrl: asset.thumbnailUrl || '',
+          altText: asset.altText || cleanTitle,
+          framing: normalizeMediaFraming(asset.framing),
+          featured: false,
+          published: true,
+          order: order++,
+        });
+      }
+      onNotify(
+        'success',
+        `Added ${created.length} ${created.length === 1 ? 'photo' : 'photos'} to the gallery.`
+      );
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Quick upload failed: ${detail}` : 'Failed to upload gallery photos.');
+    } finally {
+      setQuickUploading(false);
+      if (quickUploadRef.current) quickUploadRef.current.value = '';
+    }
+  };
+
+  const handleModalUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !editing) return;
+    setUploadingImage(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Gallery');
+      if (created[0]) {
+        const asset = created[0];
+        setYoutubeInput('');
+        setEditing((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaType: asset.mediaType || 'image',
+                mediaId: asset.id,
+                imageUrl: asset.url,
+                thumbnailUrl: asset.thumbnailUrl || '',
+                altText: asset.altText || prev.title,
+                framing: normalizeMediaFraming(asset.framing),
+              }
+            : prev
+        );
+        onNotify('success', 'Photo uploaded. Click "Save Item" to publish.');
+      }
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Upload failed: ${detail}` : 'Failed to upload photo.');
+    } finally {
+      setUploadingImage(false);
+      if (modalUploadRef.current) modalUploadRef.current.value = '';
+    }
+  };
 
   const applyYouTubeLink = (rawUrl: string, item: GalleryItem): GalleryItem | null => {
     const watchUrl = normalizeYouTubeWatchUrl(rawUrl);
@@ -666,35 +902,54 @@ export function AdminGalleryEditor({ onNotify }: PanelProps) {
 
   return (
     <div className="space-y-6">
-      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 flex items-center justify-between">
+      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-[var(--studio-ink)]">Portfolio Gallery &amp; Lightbox</h2>
           <p className="text-xs text-[var(--studio-ink-subtle)]">
             Manage gallery photographs (Hostinger storage) and showcase YouTube video links displayed in the public lightbox portfolio.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setYoutubeInput('');
-            setEditing({
-              id: '',
-              title: '',
-              category: 'Photography',
-              caption: '',
-              mediaType: 'image',
-              mediaId: '',
-              imageUrl: '',
-              altText: '',
-              featured: false,
-              published: true,
-              order: gallery.length + 1,
-            });
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-semibold cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Gallery Item
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={quickUploadRef}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+            className="hidden"
+            onChange={(e) => void handleQuickUpload(e.target.files)}
+          />
+          <button
+            type="button"
+            disabled={quickUploading}
+            onClick={() => quickUploadRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] hover:border-[var(--studio-bronze)] disabled:opacity-60 text-[var(--studio-ink)] text-xs font-semibold cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-[var(--studio-bronze)]" />
+            {quickUploading ? 'Uploading Photos...' : 'Quick Upload Photos'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setYoutubeInput('');
+              setEditing({
+                id: '',
+                title: '',
+                category: 'Photography',
+                caption: '',
+                mediaType: 'image',
+                mediaId: '',
+                imageUrl: '',
+                altText: '',
+                featured: false,
+                published: true,
+                order: gallery.length + 1,
+              });
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Gallery Item
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -871,13 +1126,49 @@ export function AdminGalleryEditor({ onNotify }: PanelProps) {
             </div>
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> Select Image / Video
-                </button>
+                <input
+                  ref={modalUploadRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                  className="hidden"
+                  onChange={(e) => void handleModalUpload(e.target.files)}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingImage}
+                    onClick={() => modalUploadRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingImage ? 'Uploading...' : editing.imageUrl ? 'Replace Photo' : 'Upload Photo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Select Image / Video
+                  </button>
+                  {(editing.imageUrl || youtubeInput) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setYoutubeInput('');
+                        setEditing({
+                          ...editing,
+                          mediaId: '',
+                          imageUrl: '',
+                          thumbnailUrl: '',
+                          framing: undefined,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-danger-border)] text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Clear Media
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-4">
                   <label className="inline-flex items-center gap-2 text-xs text-[var(--studio-ink)] cursor-pointer">
                     <input
@@ -1019,15 +1310,76 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
     swapTeamOrder,
     saveTestimonial,
     deleteTestimonial,
+    uploadMediaFiles,
   } = useCms();
 
   const canDelete = adminRole === 'owner' || adminRole === 'admin';
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   const [editingTest, setEditingTest] = useState<TestimonialItem | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<'team' | 'testimonial' | null>(null);
+  const [uploadingTeam, setUploadingTeam] = useState(false);
+  const [uploadingTest, setUploadingTest] = useState(false);
+  const teamUploadRef = useRef<HTMLInputElement | null>(null);
+  const testUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadTeamPhoto = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !editingMember) return;
+    setUploadingTeam(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Team');
+      if (created[0]) {
+        const asset = created[0];
+        setEditingMember((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaId: asset.id,
+                imageUrl: asset.url,
+                altText: asset.altText || prev.name,
+                framing: normalizeMediaFraming(asset.framing),
+              }
+            : prev
+        );
+        onNotify('success', 'Portrait uploaded. Click "Save Profile" to apply.');
+      }
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Upload failed: ${detail}` : 'Failed to upload portrait.');
+    } finally {
+      setUploadingTeam(false);
+      if (teamUploadRef.current) teamUploadRef.current.value = '';
+    }
+  };
+
+  const handleUploadTestPhoto = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !editingTest) return;
+    setUploadingTest(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Testimonials');
+      if (created[0]) {
+        const asset = created[0];
+        setEditingTest((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaId: asset.id,
+                imageUrl: asset.url,
+              }
+            : prev
+        );
+        onNotify('success', 'Client photo uploaded. Click "Save Testimonial" to apply.');
+      }
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Upload failed: ${detail}` : 'Failed to upload client photo.');
+    } finally {
+      setUploadingTest(false);
+      if (testUploadRef.current) testUploadRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
-    if ((!editingMember && !editingTest) || pickerOpen) return;
+    if ((!editingMember && !editingTest) || pickerTarget !== null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (editingMember) setEditingMember(null);
@@ -1036,7 +1388,7 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingMember, editingTest, pickerOpen]);
+  }, [editingMember, editingTest, pickerTarget]);
 
   return (
     <div className="space-y-10">
@@ -1190,8 +1542,20 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
                     </p>
                   )}
                   <p className="text-sm text-[var(--studio-ink)]">“{t.quote}”</p>
-                  <p className="text-xs font-semibold text-[var(--studio-bronze)]">{t.clientName}</p>
-                  <p className="text-xs text-[var(--studio-ink-muted)]">{[t.role, t.organization].filter(Boolean).join(' · ')}</p>
+                  <div className="flex items-center gap-3 pt-1">
+                    {t.imageUrl && (
+                      <img
+                        src={t.imageUrl}
+                        alt={t.clientName}
+                        className="w-9 h-9 object-cover border border-[var(--studio-border)] bg-[var(--studio-surface-warm)] shrink-0"
+                        loading="lazy"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--studio-bronze)] truncate">{t.clientName}</p>
+                      <p className="text-xs text-[var(--studio-ink-muted)] truncate">{[t.role, t.organization].filter(Boolean).join(' · ')}</p>
+                    </div>
+                  </div>
                 </div>
                 <div className="border-t border-[var(--studio-border)] pt-3 flex justify-between text-xs">
                   <button type="button" onClick={() => setEditingTest({ ...t })} className="font-medium text-[var(--studio-bronze)] cursor-pointer">
@@ -1276,13 +1640,65 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
               />
             </div>
             <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => setPickerOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
-              >
-                <ImageIcon className="w-3.5 h-3.5" /> Select Profile Portrait
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                {editingMember.imageUrl ? (
+                  <div className="w-16 h-16 overflow-hidden border border-[var(--studio-border)] bg-[var(--studio-surface-warm)] shrink-0">
+                    <MediaFrame
+                      src={editingMember.imageUrl}
+                      alt={editingMember.name || 'Team member portrait'}
+                      framing={editingMember.framing}
+                      className="w-full h-full"
+                      imgClassName="w-full h-full object-cover"
+                      lazy={false}
+                    />
+                  </div>
+                ) : (
+                  <div className="w-16 h-16 border border-dashed border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] flex items-center justify-center text-[10px] font-mono text-[var(--studio-ink-subtle)] text-center leading-tight shrink-0">
+                    No Photo
+                  </div>
+                )}
+                <input
+                  ref={teamUploadRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                  className="hidden"
+                  onChange={(e) => void handleUploadTeamPhoto(e.target.files)}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingTeam}
+                    onClick={() => teamUploadRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingTeam ? 'Uploading...' : editingMember.imageUrl ? 'Replace Portrait' : 'Upload Portrait'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget('team')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Library
+                  </button>
+                  {editingMember.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingMember({
+                          ...editingMember,
+                          mediaId: '',
+                          imageUrl: '',
+                          framing: undefined,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--studio-danger-border)] text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[var(--studio-surface-muted)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove Portrait
+                    </button>
+                  )}
+                </div>
+              </div>
               {editingMember.imageUrl && (
                 <MediaFramingControls
                   imageUrl={editingMember.imageUrl}
@@ -1322,7 +1738,7 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
       {/* Testimonial Modal */}
       {editingTest && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] max-w-lg w-full p-6 space-y-4">
+          <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <h3 className="text-lg font-semibold text-[var(--studio-ink)]">
               {editingTest.id ? 'Edit Testimonial' : 'Add Testimonial'}
             </h3>
@@ -1365,6 +1781,62 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
               onChange={(e) => setEditingTest({ ...editingTest, quote: e.target.value })}
               className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] text-sm"
             />
+            <div className="space-y-2 border border-[var(--studio-border)] bg-[var(--studio-surface-muted)] p-3.5">
+              <p className="text-xs font-semibold text-[var(--studio-ink)]">Client Photo (optional)</p>
+              <div className="flex flex-wrap items-center gap-3">
+                {editingTest.imageUrl ? (
+                  <img
+                    src={editingTest.imageUrl}
+                    alt={editingTest.clientName || 'Client preview'}
+                    className="w-14 h-14 object-cover border border-[var(--studio-border)] bg-[var(--studio-surface-warm)] shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 border border-dashed border-[var(--studio-border-strong)] bg-[var(--studio-surface)] flex items-center justify-center text-[10px] font-mono text-[var(--studio-ink-subtle)] text-center leading-tight shrink-0">
+                    No Photo
+                  </div>
+                )}
+                <input
+                  ref={testUploadRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                  className="hidden"
+                  onChange={(e) => void handleUploadTestPhoto(e.target.files)}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingTest}
+                    onClick={() => testUploadRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingTest ? 'Uploading...' : editingTest.imageUrl ? 'Replace Photo' : 'Upload Photo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget('testimonial')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] text-xs font-medium text-[var(--studio-ink)] hover:border-[var(--studio-bronze)] cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Choose from Library
+                  </button>
+                  {editingTest.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingTest({
+                          ...editingTest,
+                          mediaId: '',
+                          imageUrl: '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--studio-danger-border)] text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[var(--studio-surface)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove Photo
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
             <label className="inline-flex items-center gap-2 text-xs text-[var(--studio-ink)] cursor-pointer">
               <input
                 type="checkbox"
@@ -1398,21 +1870,28 @@ export function AdminTeamTestimonialsEditor({ onNotify }: PanelProps) {
       )}
 
       <MediaPickerModal
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        defaultCategory="Team"
-        allowOrientation
+        open={pickerTarget !== null}
+        onClose={() => setPickerTarget(null)}
+        defaultCategory={pickerTarget === 'testimonial' ? 'Testimonials' : 'Team'}
+        allowOrientation={pickerTarget === 'team'}
         defaultAspectClass="aspect-square"
-        onSelect={(asset) =>
-          editingMember &&
-          setEditingMember({
-            ...editingMember,
-            mediaId: asset.id,
-            imageUrl: asset.url,
-            altText: asset.altText || editingMember.name,
-            framing: normalizeMediaFraming(asset.framing),
-          })
-        }
+        onSelect={(asset) => {
+          if (pickerTarget === 'testimonial' && editingTest) {
+            setEditingTest({
+              ...editingTest,
+              mediaId: asset.id,
+              imageUrl: asset.url,
+            });
+          } else if (pickerTarget === 'team' && editingMember) {
+            setEditingMember({
+              ...editingMember,
+              mediaId: asset.id,
+              imageUrl: asset.url,
+              altText: asset.altText || editingMember.name,
+              framing: normalizeMediaFraming(asset.framing),
+            });
+          }
+        }}
       />
     </div>
   );

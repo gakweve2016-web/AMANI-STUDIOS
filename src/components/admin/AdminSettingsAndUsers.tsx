@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Image as ImageIcon, Mail, Plus, Save, Shield, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image as ImageIcon, Mail, Plus, Save, Shield, Trash2, Upload } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
 import { isBootstrapOwnerEmail } from '../../lib/seedData';
 import { CURRENCY_PRESETS, isValidEmail } from '../../lib/validation';
 import type { AdminRole, EmailProviderStatus, SiteSettings } from '../../types/cms';
+import { MediaFrame } from '../MediaFrame';
 import { MediaPickerModal } from './MediaPickerModal';
 
 interface PanelProps {
@@ -33,12 +34,16 @@ export function AdminSettingsAndUsers({ onNotify }: PanelProps) {
     addAdminUser,
     removeAdminUser,
     getAuthToken,
+    uploadMediaFiles,
+    deleteMediaAssetIfUnused,
   } = useCms();
   const isOwner = adminRole === 'owner';
 
   const [draft, setDraft] = useState<SiteSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadingOg, setUploadingOg] = useState(false);
+  const ogUploadRef = useRef<HTMLInputElement>(null);
 
   const [emailStatus, setEmailStatus] = useState<EmailProviderStatus | null>(null);
   const [testingEmail, setTestingEmail] = useState(false);
@@ -296,7 +301,7 @@ export function AdminSettingsAndUsers({ onNotify }: PanelProps) {
               className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs text-[var(--studio-ink-muted)] mb-1">Google Analytics Measurement ID</label>
               <input
@@ -317,14 +322,116 @@ export function AdminSettingsAndUsers({ onNotify }: PanelProps) {
                 className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] placeholder:text-[var(--studio-ink-subtle)] text-sm font-mono"
               />
             </div>
-            <div>
+          </div>
+
+          <div className="border border-[var(--studio-border)] bg-[var(--studio-surface-muted)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-28 h-16 bg-[#141413] border border-[var(--studio-border)] overflow-hidden shrink-0 flex items-center justify-center">
+                {draft.ogImageUrl ? (
+                  <MediaFrame
+                    src={draft.ogImageUrl}
+                    alt="Open Graph share preview"
+                    className="w-full h-full"
+                    imgClassName="w-full h-full object-cover"
+                    lazy={false}
+                  />
+                ) : (
+                  <span className="text-[10px] text-[#D6D3D1] font-mono">No Image</span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--studio-ink)]">Open Graph Share Image</p>
+                <p className="text-[11px] text-[var(--studio-ink-subtle)] truncate">
+                  {draft.ogImageUrl || 'Used when links to your website are shared on social media.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={ogUploadRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setUploadingOg(true);
+                  try {
+                    const created = await uploadMediaFiles([file], 'Branding');
+                    const asset = created[0];
+                    if (!asset) return;
+                    const prev = {
+                      mediaId: draft.ogImageMediaId,
+                      url: draft.ogImageUrl,
+                      storagePath: draft.ogImageStoragePath,
+                    };
+                    const next: SiteSettings = {
+                      ...draft,
+                      ogImageMediaId: asset.id,
+                      ogImageUrl: asset.url,
+                      ogImageStoragePath: asset.storagePath || '',
+                    };
+                    await saveSiteSettings(next);
+                    setDraft(next);
+                    if (prev.mediaId !== asset.id && (prev.mediaId || prev.url || prev.storagePath)) {
+                      await deleteMediaAssetIfUnused(prev, next);
+                    }
+                    onNotify('success', 'Open Graph share image uploaded and saved.');
+                  } catch (err) {
+                    const detail = extractErrorMessage(err);
+                    onNotify('error', detail ? `Failed to upload OG image: ${detail}` : 'Failed to upload OG image.');
+                  } finally {
+                    setUploadingOg(false);
+                    if (ogUploadRef.current) ogUploadRef.current.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingOg}
+                onClick={() => ogUploadRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingOg ? 'Uploading...' : draft.ogImageUrl ? 'Replace' : 'Upload'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setPickerOpen(true)}
-                className="w-full py-2 border border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer"
               >
-                <ImageIcon className="w-3.5 h-3.5" /> Select Open Graph Share Image
+                <ImageIcon className="w-3.5 h-3.5" /> Library
               </button>
+              {draft.ogImageUrl && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const prev = {
+                      mediaId: draft.ogImageMediaId,
+                      url: draft.ogImageUrl,
+                      storagePath: draft.ogImageStoragePath,
+                    };
+                    const next: SiteSettings = {
+                      ...draft,
+                      ogImageMediaId: '',
+                      ogImageUrl: '',
+                      ogImageStoragePath: '',
+                    };
+                    try {
+                      await saveSiteSettings(next);
+                      setDraft(next);
+                      await deleteMediaAssetIfUnused(prev, next);
+                      onNotify('success', 'Open Graph share image removed.');
+                    } catch (err) {
+                      const detail = extractErrorMessage(err);
+                      onNotify('error', detail ? `Failed to remove OG image: ${detail}` : 'Failed to remove OG image.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-error-border)] text-[var(--studio-error-text)] hover:bg-[var(--studio-error-bg)] text-xs font-medium cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Remove
+                </button>
+              )}
             </div>
           </div>
         </div>

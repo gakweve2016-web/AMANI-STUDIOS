@@ -98,6 +98,7 @@ interface CmsContextValue {
   verifyHostingerStorage: () => Promise<HostingerStorageStatus & { ok: boolean }>;
   saveSiteSettings: (next: SiteSettings) => Promise<void>;
   saveHeroSlide: (slide: HeroSlide) => Promise<void>;
+  deleteHeroSlide: (id: string) => Promise<void>;
   saveService: (service: ServiceItem) => Promise<void>;
   deleteService: (id: string) => Promise<void>;
   saveOffer: (offer: PromotionalOffer) => Promise<void>;
@@ -134,10 +135,24 @@ interface CmsContextValue {
     id: string,
     updates: { filename?: string; category: string; altText: string; framing?: MediaFraming }
   ) => Promise<void>;
-  deleteMediaAsset: (asset: MediaAsset) => Promise<void>;
+  deleteMediaAsset: (
+    asset: MediaAsset,
+    options?: { detachReferences?: boolean }
+  ) => Promise<{ detachedCount: number; hiddenCount: number }>;
   deleteMediaAssetIfUnused: (
     target: { mediaId?: string; url?: string; storagePath?: string },
-    nextSettingsSnapshot?: SiteSettings
+    nextSettingsSnapshot?: SiteSettings,
+    exclude?: {
+      collection:
+        | 'hero_slides'
+        | 'services'
+        | 'offers'
+        | 'products'
+        | 'team_members'
+        | 'gallery_items'
+        | 'testimonials';
+      id: string;
+    }
   ) => Promise<void>;
   updateBookingStatus: (id: string, status: BookingStatus, adminNotes?: string) => Promise<void>;
   deleteBooking: (id: string) => Promise<void>;
@@ -266,9 +281,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [hostingerStorageStatus, setHostingerStorageStatus] = useState<HostingerStorageStatus | null>(null);
   const [cmsError, setCmsError] = useState<string | null>(null);
   const [isSeeded, setIsSeeded] = useState(Boolean(initialBootstrap?.isSeeded));
+  const isSeededRef = useRef(Boolean(initialBootstrap?.isSeeded));
   const [settingsServerSynced, setSettingsServerSynced] = useState(false);
   const seedingInFlightRef = useRef(false);
   const aiServiceBackfillCheckedRef = useRef(false);
+  const deleteMediaAssetIfUnusedRef = useRef<CmsContextValue['deleteMediaAssetIfUnused'] | null>(null);
   const cloudStorageProbeRef = useRef<Promise<
     'hostinger-storage' | 'storage-unavailable'
   > | null>(null);
@@ -527,6 +544,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 setSettingsServerSynced(true);
               }
               if (snap.exists()) {
+                isSeededRef.current = true;
                 setIsSeeded(true);
                 const merged = {
                   ...DEFAULT_SITE_SETTINGS,
@@ -535,6 +553,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 setSettings(merged);
                 writeCachedSettingsSnapshot(merged);
               } else {
+                isSeededRef.current = false;
                 setIsSeeded(false);
                 setSettings(DEFAULT_SITE_SETTINGS);
               }
@@ -571,7 +590,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 });
                 setHeroSlides([...loaded].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)));
               } else {
-                setHeroSlides(DEFAULT_HERO_SLIDES);
+                setHeroSlides(isSeededRef.current ? [] : DEFAULT_HERO_SLIDES);
               }
             },
             (error) => recordListenerError('hero_slides', error)
@@ -591,7 +610,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 const hasAiService = loaded.some(
                   (s) => s.id === 'svc_ai_content' || s.slug === 'ai-content-creation'
                 );
-                if (!deletedAi && !hasAiService && defaultAiService) {
+                if (!deletedAi && !hasAiService && defaultAiService && !isSeededRef.current) {
                   setServices(
                     [...loaded, defaultAiService].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
                   );
@@ -599,7 +618,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                   setServices(loaded);
                 }
               } else {
-                setServices(DEFAULT_SERVICES);
+                setServices(isSeededRef.current ? [] : DEFAULT_SERVICES);
               }
             },
             (error) => recordListenerError('services', error)
@@ -612,7 +631,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                   snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PromotionalOffer, 'id'>) }))
                 );
               } else {
-                setOffers(DEFAULT_OFFERS);
+                setOffers(isSeededRef.current ? [] : DEFAULT_OFFERS);
               }
             },
             (error) => recordListenerError('offers', error)
@@ -623,7 +642,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
               if (!snap.empty) {
                 setTeam(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TeamMember, 'id'>) })));
               } else {
-                setTeam(DEFAULT_TEAM);
+                setTeam(isSeededRef.current ? [] : DEFAULT_TEAM);
               }
             },
             (error) => recordListenerError('team_members', error)
@@ -636,7 +655,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                   snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<GalleryItem, 'id'>) }))
                 );
               } else {
-                setGallery(DEFAULT_GALLERY);
+                setGallery(isSeededRef.current ? [] : DEFAULT_GALLERY);
               }
             },
             (error) => recordListenerError('gallery_items', error)
@@ -649,7 +668,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                   snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TestimonialItem, 'id'>) }))
                 );
               } else {
-                setTestimonials(DEFAULT_TESTIMONIALS);
+                setTestimonials(isSeededRef.current ? [] : DEFAULT_TESTIMONIALS);
               }
             },
             (error) => recordListenerError('testimonials', error)
@@ -662,7 +681,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                   snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductItem, 'id'>) }))
                 );
               } else {
-                setProducts(DEFAULT_PRODUCTS);
+                setProducts(isSeededRef.current ? [] : DEFAULT_PRODUCTS);
               }
             },
             (error) => recordListenerError('products', error)
@@ -737,7 +756,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MediaAsset, 'id'>) }))
             );
           } else {
-            setMediaAssets(DEFAULT_MEDIA_ASSETS);
+            setMediaAssets(isSeededRef.current ? [] : DEFAULT_MEDIA_ASSETS);
           }
         },
         (error) => {
@@ -853,6 +872,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         const deletedAi =
           typeof window !== 'undefined' &&
           window.localStorage.getItem('amani_deleted_svc_ai_content') === '1';
+        const deletedAiMedia =
+          typeof window !== 'undefined' &&
+          window.localStorage.getItem('amani_deleted_media_svc_ai_content') === '1';
         if (!deletedAi) {
           try {
             const aiSvcRef = doc(db, 'services', 'svc_ai_content');
@@ -865,25 +887,28 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
                 await revalidateServerSeoCache();
               }
             }
-            const aiMediaRef = doc(db, 'media_assets', 'media_svc_ai_content');
-            const aiMediaSnap = await getDoc(aiMediaRef);
-            if (!aiMediaSnap.exists()) {
-              const defaultAiMedia = DEFAULT_MEDIA_ASSETS.find(
-                (m) => m.id === 'media_svc_ai_content'
-              );
-              if (defaultAiMedia) {
-                const { id: _mediaId, ...mediaRest } = defaultAiMedia;
-                await setDoc(aiMediaRef, {
-                  ...mediaRest,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
+            if (!deletedAiMedia) {
+              const aiMediaRef = doc(db, 'media_assets', 'media_svc_ai_content');
+              const aiMediaSnap = await getDoc(aiMediaRef);
+              if (!aiMediaSnap.exists()) {
+                const defaultAiMedia = DEFAULT_MEDIA_ASSETS.find(
+                  (m) => m.id === 'media_svc_ai_content'
+                );
+                if (defaultAiMedia) {
+                  const { id: _mediaId, ...mediaRest } = defaultAiMedia;
+                  await setDoc(aiMediaRef, {
+                    ...mediaRest,
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                }
               }
             }
           } catch {
             // Non-blocking backfill for already-seeded projects
           }
         }
+        isSeededRef.current = true;
         setIsSeeded(true);
         return;
       }
@@ -938,6 +963,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.WRITE, 'site_settings/main');
       }
 
+      isSeededRef.current = true;
       setIsSeeded(true);
       await revalidateServerSeoCache();
     } finally {
@@ -1027,18 +1053,31 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const saveHeroSlide = useCallback(
     async (slide: HeroSlide) => {
       const { id, ...rawData } = slide;
-      const data = { ...rawData };
-      if (data.framing) data.framing = normalizeMediaFraming(data.framing);
+      const targetId = id || `slide_${Date.now()}`;
+      const clampedOrder = Math.min(10, Math.max(1, Math.round(Number(rawData.order) || 1)));
+      const data: Record<string, unknown> = {
+        ...rawData,
+        order: clampedOrder,
+        title: clampString(rawData.title, 120).trim(),
+        subtitle: clampString(rawData.subtitle, 350).trim(),
+        ctaText: clampString(rawData.ctaText, 60).trim(),
+        ctaHref: clampString(rawData.ctaHref, 240).trim(),
+        mediaId: clampString(rawData.mediaId, 128),
+        imageUrl: clampString(rawData.imageUrl, 1500),
+        altText: clampString(rawData.altText, 200),
+        active: Boolean(rawData.active),
+      };
+      if (rawData.framing) data.framing = normalizeMediaFraming(rawData.framing);
       else delete data.framing;
       try {
         const [{ doc, serverTimestamp, setDoc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
-        await setDoc(doc(db, 'hero_slides', id), { ...data, updatedAt: serverTimestamp() });
+        await setDoc(doc(db, 'hero_slides', targetId), { ...data, updatedAt: serverTimestamp() });
         void revalidateServerSeoCache();
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `hero_slides/${id}`);
+        handleFirestoreError(error, id ? OperationType.UPDATE : OperationType.CREATE, `hero_slides/${targetId}`);
       }
     },
     [revalidateServerSeoCache]
@@ -1097,6 +1136,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteService = useCallback(
     async (id: string) => {
+      const target = services.find((s) => s.id === id);
       try {
         if (id === 'svc_ai_content' && typeof window !== 'undefined') {
           window.localStorage.setItem('amani_deleted_svc_ai_content', '1');
@@ -1106,12 +1146,19 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'services', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'services', id }
+          );
+        }
         await revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `services/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [services, revalidateServerSeoCache]
   );
 
   const saveOffer = useCallback(
@@ -1137,18 +1184,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteOffer = useCallback(
     async (id: string) => {
+      const target = offers.find((o) => o.id === id);
       try {
         const [{ deleteDoc, doc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'offers', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'offers', id }
+          );
+        }
         void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `offers/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [offers, revalidateServerSeoCache]
   );
 
   const saveTeamMember = useCallback(
@@ -1174,18 +1229,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTeamMember = useCallback(
     async (id: string) => {
+      const target = team.find((m) => m.id === id);
       try {
         const [{ deleteDoc, doc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'team_members', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'team_members', id }
+          );
+        }
         void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `team_members/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [team, revalidateServerSeoCache]
   );
 
   const swapTeamOrder = useCallback(
@@ -1230,18 +1293,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteGalleryItem = useCallback(
     async (id: string) => {
+      const target = gallery.find((g) => g.id === id);
       try {
         const [{ deleteDoc, doc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'gallery_items', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'gallery_items', id }
+          );
+        }
         void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `gallery_items/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [gallery, revalidateServerSeoCache]
   );
 
   const swapGalleryOrder = useCallback(
@@ -1283,18 +1354,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTestimonial = useCallback(
     async (id: string) => {
+      const target = testimonials.find((t) => t.id === id);
       try {
         const [{ deleteDoc, doc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'testimonials', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'testimonials', id }
+          );
+        }
         void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `testimonials/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [testimonials, revalidateServerSeoCache]
   );
 
   const removeSingleStoredObject = useCallback(
@@ -1338,19 +1417,18 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (storagePath.startsWith('uploads/')) {
-        try {
-          const token = await getAuthToken();
-          if (!token) return;
-          await fetch('/api/admin/delete-media', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ storagePath }),
-          });
-        } catch {
-          // Non-blocking file cleanup
+        const token = await getAuthToken();
+        if (!token) return;
+        const resp = await fetch('/api/admin/delete-media', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ storagePath }),
+        });
+        if (!resp.ok) {
+          console.warn('Hostinger media deletion returned non-OK status:', resp.status, storagePath);
         }
         return;
       }
@@ -1919,25 +1997,206 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteMediaAsset = useCallback(
-    async (asset: MediaAsset) => {
-      await removeStoredMediaFile(asset.storagePath, asset.thumbnailStoragePath);
+    async (
+      asset: MediaAsset,
+      options?: { detachReferences?: boolean }
+    ): Promise<{ detachedCount: number; hiddenCount: number }> => {
+      let detachedCount = 0;
+      let hiddenCount = 0;
+
+      const [{ deleteDoc, deleteField, doc, serverTimestamp, writeBatch }, db] = await Promise.all([
+        import('firebase/firestore'),
+        getFirebaseDb(),
+      ]);
+
+      if (options?.detachReferences) {
+        const batch = writeBatch(db);
+        let hasWrites = false;
+        const matches = (mediaId?: string, url?: string, sp?: string) =>
+          Boolean(
+            (mediaId && mediaId === asset.id) ||
+              (url && asset.url && url === asset.url) ||
+              (sp && asset.storagePath && sp === asset.storagePath)
+          );
+
+        const settingsPatch: Partial<SiteSettings> = {};
+        if (matches(settings.logoMediaId, settings.logoUrl, settings.logoStoragePath)) {
+          settingsPatch.logoMediaId = '';
+          settingsPatch.logoUrl = '';
+          settingsPatch.logoStoragePath = '';
+          settingsPatch.logoFraming = undefined;
+          detachedCount += 1;
+        }
+        if (matches(settings.faviconMediaId, settings.faviconUrl, settings.faviconStoragePath)) {
+          settingsPatch.faviconMediaId = '';
+          settingsPatch.faviconUrl = '';
+          settingsPatch.faviconStoragePath = '';
+          detachedCount += 1;
+        }
+        if (matches(settings.aboutImageMediaId, settings.aboutImageUrl, settings.aboutImageStoragePath)) {
+          settingsPatch.aboutImageMediaId = '';
+          settingsPatch.aboutImageUrl = '';
+          settingsPatch.aboutImageStoragePath = '';
+          settingsPatch.aboutImageFraming = undefined;
+          detachedCount += 1;
+        }
+        if (matches(settings.ogImageMediaId, settings.ogImageUrl, settings.ogImageStoragePath)) {
+          settingsPatch.ogImageMediaId = '';
+          settingsPatch.ogImageUrl = '';
+          settingsPatch.ogImageStoragePath = '';
+          detachedCount += 1;
+        }
+        if (Object.keys(settingsPatch).length > 0) {
+          const nextSettings = { ...settings, ...settingsPatch };
+          const sanitized = sanitizeSiteSettingsPayload(nextSettings);
+          batch.set(doc(db, 'site_settings', 'main'), {
+            ...sanitized,
+            updatedAt: serverTimestamp(),
+          });
+          writeCachedSettingsSnapshot({ ...DEFAULT_SITE_SETTINGS, ...nextSettings });
+          hasWrites = true;
+        }
+
+        for (const s of services) {
+          if (matches(s.mediaId, s.imageUrl)) {
+            batch.update(doc(db, 'services', s.id), {
+              mediaId: '',
+              imageUrl: '',
+              framing: deleteField(),
+              updatedAt: serverTimestamp(),
+            });
+            detachedCount += 1;
+            hasWrites = true;
+          }
+        }
+        for (const o of offers) {
+          if (matches(o.mediaId, o.imageUrl)) {
+            batch.update(doc(db, 'offers', o.id), {
+              mediaId: '',
+              imageUrl: '',
+              framing: deleteField(),
+              updatedAt: serverTimestamp(),
+            });
+            detachedCount += 1;
+            hasWrites = true;
+          }
+        }
+        for (const p of products) {
+          if (matches(p.mediaId, p.imageUrl)) {
+            batch.update(doc(db, 'products', p.id), {
+              mediaId: '',
+              imageUrl: '',
+              framing: deleteField(),
+              updatedAt: serverTimestamp(),
+            });
+            detachedCount += 1;
+            hasWrites = true;
+          }
+        }
+        for (const m of team) {
+          if (matches(m.mediaId, m.imageUrl)) {
+            batch.update(doc(db, 'team_members', m.id), {
+              mediaId: '',
+              imageUrl: '',
+              framing: deleteField(),
+              updatedAt: serverTimestamp(),
+            });
+            detachedCount += 1;
+            hasWrites = true;
+          }
+        }
+        for (const t of testimonials) {
+          if (matches(t.mediaId, t.imageUrl)) {
+            batch.update(doc(db, 'testimonials', t.id), {
+              mediaId: '',
+              imageUrl: '',
+              updatedAt: serverTimestamp(),
+            });
+            detachedCount += 1;
+            hasWrites = true;
+          }
+        }
+        // Hero slides and gallery items require non-empty imageUrl in Firestore rules; hide them cleanly until replaced or deleted
+        for (const s of heroSlides) {
+          if (matches(s.mediaId, s.imageUrl)) {
+            batch.update(doc(db, 'hero_slides', s.id), {
+              mediaId: '',
+              active: false,
+              updatedAt: serverTimestamp(),
+            });
+            hiddenCount += 1;
+            hasWrites = true;
+          }
+        }
+        for (const g of gallery) {
+          if (matches(g.mediaId, g.imageUrl)) {
+            batch.update(doc(db, 'gallery_items', g.id), {
+              mediaId: '',
+              published: false,
+              updatedAt: serverTimestamp(),
+            });
+            hiddenCount += 1;
+            hasWrites = true;
+          }
+        }
+
+        if (hasWrites) {
+          try {
+            await batch.commit();
+          } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, `media_assets/${asset.id}`);
+          }
+        }
+      }
+
+      if (asset.id === 'media_svc_ai_content' && typeof window !== 'undefined') {
+        window.localStorage.setItem('amani_deleted_media_svc_ai_content', '1');
+      }
+
       try {
-        const [{ deleteDoc, doc }, db] = await Promise.all([
-          import('firebase/firestore'),
-          getFirebaseDb(),
-        ]);
+        await removeStoredMediaFile(asset.storagePath, asset.thumbnailStoragePath);
+      } catch {
+        // Continue deleting metadata record even if remote storage file was already missing
+      }
+
+      try {
         await deleteDoc(doc(db, 'media_assets', asset.id));
+        void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `media_assets/${asset.id}`);
       }
+
+      return { detachedCount, hiddenCount };
     },
-    [removeStoredMediaFile]
+    [
+      settings,
+      heroSlides,
+      services,
+      offers,
+      products,
+      team,
+      gallery,
+      testimonials,
+      removeStoredMediaFile,
+      revalidateServerSeoCache,
+    ]
   );
 
   const deleteMediaAssetIfUnused = useCallback(
     async (
       target: { mediaId?: string; url?: string; storagePath?: string },
-      nextSettingsSnapshot?: SiteSettings
+      nextSettingsSnapshot?: SiteSettings,
+      exclude?: {
+        collection:
+          | 'hero_slides'
+          | 'services'
+          | 'offers'
+          | 'products'
+          | 'team_members'
+          | 'gallery_items'
+          | 'testimonials';
+        id: string;
+      }
     ) => {
       if (adminRole === 'editor') return;
       const targetId = target.mediaId || '';
@@ -1975,18 +2234,25 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
       if (stillReferencedInSettings) return;
 
+      const isExcluded = (col: NonNullable<typeof exclude>['collection'], id: string) =>
+        Boolean(exclude && exclude.collection === col && exclude.id === id);
+
       const stillReferencedInCollections =
-        heroSlides.some((s) => matchesTarget(s.mediaId, s.imageUrl)) ||
-        services.some((s) => matchesTarget(s.mediaId, s.imageUrl)) ||
-        offers.some((o) => matchesTarget(o.mediaId, o.imageUrl)) ||
-        products.some((p) => matchesTarget(p.mediaId, p.imageUrl)) ||
-        team.some((m) => matchesTarget(m.mediaId, m.imageUrl)) ||
-        gallery.some((g) => matchesTarget(g.mediaId, g.imageUrl)) ||
-        testimonials.some((t) => matchesTarget(t.mediaId, t.imageUrl));
+        heroSlides.some((s) => !isExcluded('hero_slides', s.id) && matchesTarget(s.mediaId, s.imageUrl)) ||
+        services.some((s) => !isExcluded('services', s.id) && matchesTarget(s.mediaId, s.imageUrl)) ||
+        offers.some((o) => !isExcluded('offers', o.id) && matchesTarget(o.mediaId, o.imageUrl)) ||
+        products.some((p) => !isExcluded('products', p.id) && matchesTarget(p.mediaId, p.imageUrl)) ||
+        team.some((m) => !isExcluded('team_members', m.id) && matchesTarget(m.mediaId, m.imageUrl)) ||
+        gallery.some((g) => !isExcluded('gallery_items', g.id) && matchesTarget(g.mediaId, g.imageUrl)) ||
+        testimonials.some((t) => !isExcluded('testimonials', t.id) && matchesTarget(t.mediaId, t.imageUrl));
 
       if (stillReferencedInCollections) return;
 
-      await removeStoredMediaFile(resolvedStoragePath, asset?.thumbnailStoragePath);
+      try {
+        await removeStoredMediaFile(resolvedStoragePath, asset?.thumbnailStoragePath);
+      } catch {
+        // Non-blocking storage cleanup
+      }
       if (asset) {
         try {
           const [{ deleteDoc, doc }, db] = await Promise.all([
@@ -1995,7 +2261,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           ]);
           await deleteDoc(doc(db, 'media_assets', asset.id));
         } catch {
-          // Non-blocking cleanup after replacement
+          // Non-blocking cleanup after replacement or deletion
         }
       }
     },
@@ -2012,6 +2278,34 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       testimonials,
       removeStoredMediaFile,
     ]
+  );
+
+  useEffect(() => {
+    deleteMediaAssetIfUnusedRef.current = deleteMediaAssetIfUnused;
+  }, [deleteMediaAssetIfUnused]);
+
+  const deleteHeroSlide = useCallback(
+    async (id: string) => {
+      const target = heroSlides.find((s) => s.id === id);
+      try {
+        const [{ deleteDoc, doc }, db] = await Promise.all([
+          import('firebase/firestore'),
+          getFirebaseDb(),
+        ]);
+        await deleteDoc(doc(db, 'hero_slides', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnused(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'hero_slides', id }
+          );
+        }
+        await revalidateServerSeoCache();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `hero_slides/${id}`);
+      }
+    },
+    [heroSlides, deleteMediaAssetIfUnused, revalidateServerSeoCache]
   );
 
   const updateBookingStatus = useCallback(
@@ -2110,18 +2404,26 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProduct = useCallback(
     async (id: string) => {
+      const target = products.find((p) => p.id === id);
       try {
         const [{ deleteDoc, doc }, db] = await Promise.all([
           import('firebase/firestore'),
           getFirebaseDb(),
         ]);
         await deleteDoc(doc(db, 'products', id));
+        if (target && (target.mediaId || target.imageUrl)) {
+          await deleteMediaAssetIfUnusedRef.current?.(
+            { mediaId: target.mediaId, url: target.imageUrl },
+            undefined,
+            { collection: 'products', id }
+          );
+        }
         void revalidateServerSeoCache();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
       }
     },
-    [revalidateServerSeoCache]
+    [products, revalidateServerSeoCache]
   );
 
   const updateProductOrderStatus = useCallback(
@@ -2301,6 +2603,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     verifyHostingerStorage,
     saveSiteSettings,
     saveHeroSlide,
+    deleteHeroSlide,
     saveService,
     deleteService,
     saveOffer,

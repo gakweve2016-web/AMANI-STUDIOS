@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   Image as ImageIcon,
@@ -7,6 +7,7 @@ import {
   Save,
   ShoppingBag,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
@@ -77,6 +78,7 @@ export function AdminShopPanel({ onNotify }: AdminShopPanelProps) {
     deleteProduct,
     updateProductOrderStatus,
     deleteProductOrder,
+    uploadMediaFiles,
   } = useCms();
 
   const canManageOrdersAndDelete = adminRole === 'owner' || adminRole === 'admin';
@@ -87,6 +89,8 @@ export function AdminShopPanel({ onNotify }: AdminShopPanelProps) {
   const [specsText, setSpecsText] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const productPhotoInputRef = useRef<HTMLInputElement>(null);
 
   // Order Management State
   const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | ProductOrderStatus>('All');
@@ -588,29 +592,92 @@ export function AdminShopPanel({ onNotify }: AdminShopPanelProps) {
             </div>
 
             <div className="border-t border-[var(--studio-border)] pt-4 space-y-4">
+              <input
+                ref={productPhotoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file || !editing) return;
+                  setUploadingPhoto(true);
+                  try {
+                    const created = await uploadMediaFiles([file], 'Products');
+                    const asset = created[0];
+                    if (asset) {
+                      setEditing((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              mediaId: asset.id,
+                              imageUrl: asset.url,
+                              altText: asset.altText || prev.altText || prev.name,
+                              framing: normalizeMediaFraming(asset.framing),
+                            }
+                          : null
+                      );
+                      onNotify('success', 'Product photo uploaded. Save Equipment to publish it.');
+                    }
+                  } catch (err) {
+                    const detail = extractErrorMessage(err);
+                    onNotify('error', detail ? `Failed to upload product photo: ${detail}` : 'Failed to upload product photo.');
+                  } finally {
+                    setUploadingPhoto(false);
+                    if (productPhotoInputRef.current) productPhotoInputRef.current.value = '';
+                  }
+                }}
+              />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="block text-xs font-medium text-[var(--studio-ink)]">Product Photo</span>
                   <span className="text-[11px] text-[var(--studio-ink-subtle)]">
-                    Upload or choose an equipment photograph from the Media Library.
+                    Upload a new photograph, pick from the Media Library, or remove the current photo.
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-border-strong)] hover:bg-[var(--studio-surface-muted)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer shrink-0"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> Choose Equipment Photo
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => productPhotoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingPhoto ? 'Uploading...' : editing.imageUrl ? 'Replace Photo' : 'Upload Photo'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-border-strong)] hover:bg-[var(--studio-surface-muted)] text-xs font-medium text-[var(--studio-ink)] cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Library
+                  </button>
+                  {editing.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing({ ...editing, mediaId: '', imageUrl: '', framing: undefined })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-error-border)] text-[var(--studio-error-text)] hover:bg-[var(--studio-error-bg)] text-xs font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <MediaFramingControls
-                imageUrl={editing.imageUrl}
-                alt={editing.altText || editing.name}
-                value={editing.framing}
-                defaultAspectClass="aspect-[4/3]"
-                onChange={(framing) => setEditing({ ...editing, framing })}
-              />
+              {editing.imageUrl ? (
+                <MediaFramingControls
+                  imageUrl={editing.imageUrl}
+                  alt={editing.altText || editing.name}
+                  value={editing.framing}
+                  defaultAspectClass="aspect-[4/3]"
+                  onChange={(framing) => setEditing({ ...editing, framing })}
+                />
+              ) : (
+                <div className="p-4 border border-dashed border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-xs text-[var(--studio-ink-subtle)] text-center">
+                  No product photo selected.
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[var(--studio-border)]">

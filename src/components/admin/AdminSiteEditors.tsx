@@ -707,12 +707,27 @@ export function AdminHeaderNavEditor({ onNotify }: PanelProps) {
 }
 
 export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
-  const { heroSlides, settings, saveHeroSlide, saveSiteSettings } = useCms();
+  const {
+    heroSlides,
+    settings,
+    adminRole,
+    saveHeroSlide,
+    deleteHeroSlide,
+    saveSiteSettings,
+    uploadMediaFiles,
+    deleteMediaAssetIfUnused,
+  } = useCms();
+  const canDelete = adminRole === 'owner' || adminRole === 'admin';
   const [slidesDraft, setSlidesDraft] = useState<HeroSlide[]>(heroSlides);
   const [intervalMs, setIntervalMs] = useState(settings.heroIntervalMs);
   const [pickerSlideId, setPickerSlideId] = useState<string | null>(null);
   const [expandedFramingSlideId, setExpandedFramingSlideId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [uploadingSlideId, setUploadingSlideId] = useState<string | null>(null);
+  const [confirmDeleteSlideId, setConfirmDeleteSlideId] = useState<string | null>(null);
+  const [newSlideDraft, setNewSlideDraft] = useState<HeroSlide | null>(null);
+  const slideUploadInputRef = useRef<HTMLInputElement>(null);
+  const uploadTargetSlideIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSlidesDraft(heroSlides);
@@ -723,6 +738,10 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
   }, [settings.heroIntervalMs]);
 
   const handleSaveSlide = async (slide: HeroSlide) => {
+    if (!slide.title.trim() || !slide.subtitle.trim() || !slide.imageUrl.trim()) {
+      onNotify('error', 'Slide title, subtitle, and image are required.');
+      return;
+    }
     setSavingId(slide.id);
     try {
       await saveHeroSlide(slide);
@@ -732,6 +751,52 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
       onNotify('error', detail ? `Failed to update hero slide: ${detail}` : 'Failed to update hero slide.');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleDirectSlideUpload = async (targetId: string, files: FileList | null) => {
+    if (!files || !files[0]) return;
+    setUploadingSlideId(targetId);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'Hero Slides');
+      const asset = created[0];
+      if (!asset) return;
+
+      if (targetId === '__new__' && newSlideDraft) {
+        setNewSlideDraft({
+          ...newSlideDraft,
+          mediaId: asset.id,
+          imageUrl: asset.url,
+          altText: asset.altText || newSlideDraft.altText || newSlideDraft.title,
+          framing: normalizeMediaFraming(asset.framing),
+        });
+        onNotify('success', 'Hero slide photograph uploaded. Save the slide to publish it.');
+        return;
+      }
+
+      const existing = slidesDraft.find((s) => s.id === targetId);
+      if (!existing) return;
+      const prev = { mediaId: existing.mediaId, url: existing.imageUrl };
+      const updated: HeroSlide = {
+        ...existing,
+        mediaId: asset.id,
+        imageUrl: asset.url,
+        altText: asset.altText || existing.altText,
+        framing: normalizeMediaFraming(asset.framing),
+      };
+      await saveHeroSlide(updated);
+      setSlidesDraft((prevList) => prevList.map((s) => (s.id === targetId ? updated : s)));
+      if (prev.mediaId !== asset.id && (prev.mediaId || prev.url)) {
+        await deleteMediaAssetIfUnused(prev, undefined, { collection: 'hero_slides', id: targetId });
+      }
+      onNotify('success', `Uploaded new photograph for "${existing.title}".`);
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to upload slide image: ${detail}` : 'Failed to upload slide image.');
+    } finally {
+      setUploadingSlideId(null);
+      uploadTargetSlideIdRef.current = null;
+      if (slideUploadInputRef.current) slideUploadInputRef.current.value = '';
     }
   };
 
@@ -745,36 +810,101 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
     }
   };
 
+  const handleDeleteSlide = async (slide: HeroSlide) => {
+    setSavingId(slide.id);
+    try {
+      await deleteHeroSlide(slide.id);
+      setConfirmDeleteSlideId(null);
+      onNotify('success', `Deleted hero slide "${slide.title}".`);
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to delete hero slide: ${detail}` : 'Failed to delete hero slide.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const openNewSlideModal = () => {
+    if (slidesDraft.length >= 10) {
+      onNotify('error', 'Maximum of 10 hero slides allowed.');
+      return;
+    }
+    const usedOrders = new Set(slidesDraft.map((s) => s.order));
+    let nextOrder = 1;
+    while (usedOrders.has(nextOrder) && nextOrder < 10) nextOrder += 1;
+    setNewSlideDraft({
+      id: '',
+      order: nextOrder,
+      title: '',
+      subtitle: '',
+      ctaText: 'Book Now',
+      ctaHref: '#booking',
+      mediaId: '',
+      imageUrl: '',
+      altText: '',
+      active: true,
+    });
+  };
+
   return (
     <div className="space-y-6">
-      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <input
+        ref={slideUploadInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const targetId = uploadTargetSlideIdRef.current;
+          if (targetId) void handleDirectSlideUpload(targetId, e.target.files);
+        }}
+      />
+
+      <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-[var(--studio-ink)]">Hero Carousel Slides</h2>
+          <h2 className="text-lg font-semibold text-[var(--studio-ink)]">Hero Carousel Slides ({slidesDraft.length}/10)</h2>
           <p className="text-xs text-[var(--studio-ink-subtle)]">
-            Edit slide titles, subtitles, CTAs, images from the Media Library, and automatic slide timing.
+            Add new slides, upload or replace slide images directly, delete unused slides, and adjust automatic slide timing.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="text-xs text-[var(--studio-ink-secondary)]">Slide Interval (ms):</label>
-          <input
-            type="number"
-            min={2500}
-            max={20000}
-            step={500}
-            value={intervalMs}
-            onChange={(e) => setIntervalMs(Number(e.target.value))}
-            className="w-24 px-2.5 py-1.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-xs font-mono"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label className="text-xs text-[var(--studio-ink-secondary)]">Interval (ms):</label>
+            <input
+              type="number"
+              min={2500}
+              max={20000}
+              step={500}
+              value={intervalMs}
+              onChange={(e) => setIntervalMs(Number(e.target.value))}
+              className="w-24 px-2.5 py-1.5 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-xs font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSaveTiming()}
+              className="px-3.5 py-1.5 bg-[var(--studio-primary-bg)] hover:bg-[#B45309] text-[var(--studio-primary-text)] hover:text-white text-xs font-semibold cursor-pointer"
+            >
+              Save Timing
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => void handleSaveTiming()}
-            className="px-3.5 py-1.5 bg-[var(--studio-primary-bg)] hover:bg-[#B45309] text-[var(--studio-primary-text)] hover:text-white text-xs font-semibold cursor-pointer"
+            disabled={slidesDraft.length >= 10}
+            onClick={openNewSlideModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
           >
-            Save Timing
+            <Plus className="w-3.5 h-3.5" /> Add Hero Slide
           </button>
         </div>
       </div>
 
+      {slidesDraft.length === 0 ? (
+        <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-10 text-center space-y-3">
+          <p className="text-sm font-medium text-[var(--studio-ink)]">No hero carousel slides yet.</p>
+          <p className="text-xs text-[var(--studio-ink-subtle)]">
+            Click &ldquo;Add Hero Slide&rdquo; above to upload a hero photograph and feature it on your homepage.
+          </p>
+        </div>
+      ) : (
       <div className="space-y-4">
         {slidesDraft.map((slide, idx) => (
           <div key={slide.id} className="bg-[var(--studio-surface)] border border-[var(--studio-border)] p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -788,26 +918,38 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
                   imgClassName="w-full h-full object-cover"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingSlideId === slide.id}
+                  onClick={() => {
+                    uploadTargetSlideIdRef.current = slide.id;
+                    slideUploadInputRef.current?.click();
+                  }}
+                  className="py-2 px-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingSlideId === slide.id ? 'Uploading...' : 'Upload'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setPickerSlideId(slide.id)}
-                  className="py-2 px-2 border border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-2 px-2 border border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <ImageIcon className="w-3.5 h-3.5" /> Replace Image
+                  <ImageIcon className="w-3.5 h-3.5" /> Library
                 </button>
                 <button
                   type="button"
                   onClick={() =>
                     setExpandedFramingSlideId(expandedFramingSlideId === slide.id ? null : slide.id)
                   }
-                  className={`py-2 px-2 border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 px-2 border text-xs font-medium flex items-center justify-center gap-1 cursor-pointer ${
                     expandedFramingSlideId === slide.id
                       ? 'border-[var(--studio-primary-bg)] bg-[var(--studio-primary-bg)] text-[var(--studio-primary-text)]'
                       : 'border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-[var(--studio-ink)]'
                   }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" /> Adjust Fit
+                  <SlidersHorizontal className="w-3.5 h-3.5" /> Fit
                 </button>
               </div>
               {expandedFramingSlideId === slide.id && slide.imageUrl && (
@@ -918,7 +1060,39 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
                 </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  {canDelete && (
+                    confirmDeleteSlideId === slide.id ? (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-[var(--studio-error-text)] font-medium">Delete this slide?</span>
+                        <button
+                          type="button"
+                          disabled={savingId === slide.id}
+                          onClick={() => void handleDeleteSlide(slide)}
+                          className="px-3 py-1.5 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold cursor-pointer"
+                        >
+                          {savingId === slide.id ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSlideId(null)}
+                          className="px-2.5 py-1.5 border border-[var(--studio-border-strong)] text-[var(--studio-ink)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSlideId(slide.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-error-border)] text-[var(--studio-error-text)] hover:bg-[var(--studio-error-bg)] text-xs font-medium cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete Slide
+                      </button>
+                    )
+                  )}
+                </div>
                 <button
                   type="button"
                   disabled={savingId === slide.id}
@@ -926,13 +1100,172 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
                   className="inline-flex items-center gap-2 px-5 py-2 bg-[var(--studio-primary-bg)] hover:bg-[#B45309] text-[var(--studio-primary-text)] hover:text-white text-xs font-semibold cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>{savingId === slide.id ? 'Saving...' : `Save Slide 0${idx + 1}`}</span>
+                  <span>{savingId === slide.id ? 'Saving...' : `Save Slide ${String(idx + 1).padStart(2, '0')}`}</span>
                 </button>
               </div>
             </div>
           </div>
         ))}
       </div>
+      )}
+
+      {newSlideDraft && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--studio-surface)] border border-[var(--studio-border)] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <h3 className="text-lg font-semibold text-[var(--studio-ink)]">Add New Hero Slide</h3>
+            <div className="space-y-3">
+              <div className="aspect-[16/9] bg-[#141413] border border-[var(--studio-border)] overflow-hidden flex items-center justify-center">
+                {newSlideDraft.imageUrl ? (
+                  <MediaFrame
+                    src={newSlideDraft.imageUrl}
+                    alt={newSlideDraft.altText || newSlideDraft.title || 'New slide preview'}
+                    framing={newSlideDraft.framing}
+                    className="w-full h-full"
+                    imgClassName="w-full h-full object-cover"
+                    lazy={false}
+                  />
+                ) : (
+                  <p className="text-xs text-[#D6D3D1]">No image selected yet — upload a photograph or choose from library.</p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingSlideId === '__new__'}
+                  onClick={() => {
+                    uploadTargetSlideIdRef.current = '__new__';
+                    slideUploadInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingSlideId === '__new__' ? 'Uploading...' : 'Upload Slide Image'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerSlideId('__new__')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-[var(--studio-border-strong)] text-xs font-medium text-[var(--studio-ink)] hover:border-[var(--studio-bronze)] cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" /> Choose from Library
+                </button>
+                {newSlideDraft.imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewSlideDraft({ ...newSlideDraft, mediaId: '', imageUrl: '', framing: undefined })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[var(--studio-error-border)] text-[var(--studio-error-text)] text-xs font-medium cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Remove Image
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-[var(--studio-ink-muted)] mb-1">Slide Title *</label>
+                <input
+                  type="text"
+                  value={newSlideDraft.title}
+                  onChange={(e) => setNewSlideDraft({ ...newSlideDraft, title: e.target.value })}
+                  placeholder="STUDIO LIGHTING"
+                  className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--studio-ink-muted)] mb-1">Order (1–10)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={newSlideDraft.order}
+                  onChange={(e) =>
+                    setNewSlideDraft({
+                      ...newSlideDraft,
+                      order: Math.min(10, Math.max(1, Number(e.target.value) || 1)),
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--studio-ink-muted)] mb-1">Subtitle *</label>
+              <textarea
+                rows={2}
+                value={newSlideDraft.subtitle}
+                onChange={(e) => setNewSlideDraft({ ...newSlideDraft, subtitle: e.target.value })}
+                className="w-full px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                placeholder="CTA Button Text"
+                value={newSlideDraft.ctaText}
+                onChange={(e) => setNewSlideDraft({ ...newSlideDraft, ctaText: e.target.value })}
+                className="px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm"
+              />
+              <input
+                type="text"
+                placeholder="#booking or /services/..."
+                value={newSlideDraft.ctaHref}
+                onChange={(e) => setNewSlideDraft({ ...newSlideDraft, ctaHref: e.target.value })}
+                className="px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm font-mono"
+              />
+              <input
+                type="text"
+                placeholder="Alt Text"
+                value={newSlideDraft.altText}
+                onChange={(e) => setNewSlideDraft({ ...newSlideDraft, altText: e.target.value })}
+                className="px-3 py-2 border border-[var(--studio-border-strong)] bg-[var(--studio-surface-muted)] text-[var(--studio-ink)] text-sm"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-[var(--studio-ink)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newSlideDraft.active}
+                onChange={(e) => setNewSlideDraft({ ...newSlideDraft, active: e.target.checked })}
+              />
+              <span>Publish active on homepage</span>
+            </label>
+            <div className="flex justify-end gap-3 pt-2 border-t border-[var(--studio-border)]">
+              <button
+                type="button"
+                onClick={() => setNewSlideDraft(null)}
+                className="px-4 py-2 border border-[var(--studio-border-strong)] text-xs text-[var(--studio-ink)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingId === '__new__'}
+                onClick={async () => {
+                  if (!newSlideDraft.title.trim() || !newSlideDraft.subtitle.trim() || !newSlideDraft.imageUrl.trim()) {
+                    onNotify('error', 'Title, subtitle, and a slide image are required.');
+                    return;
+                  }
+                  setSavingId('__new__');
+                  try {
+                    await saveHeroSlide(newSlideDraft);
+                    setNewSlideDraft(null);
+                    onNotify('success', `Added hero slide "${newSlideDraft.title}".`);
+                  } catch (err) {
+                    const detail = extractErrorMessage(err);
+                    onNotify('error', detail ? `Failed to add hero slide: ${detail}` : 'Failed to add hero slide.');
+                  } finally {
+                    setSavingId(null);
+                  }
+                }}
+                className="px-5 py-2 bg-[var(--studio-primary-bg)] hover:bg-[#B45309] text-[var(--studio-primary-text)] hover:text-white text-xs font-semibold cursor-pointer"
+              >
+                {savingId === '__new__' ? 'Saving...' : 'Create Hero Slide'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <MediaPickerModal
         open={pickerSlideId !== null}
@@ -941,6 +1274,20 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
         allowOrientation={false}
         defaultAspectClass="aspect-[16/9]"
         onSelect={(asset) => {
+          if (pickerSlideId === '__new__') {
+            setNewSlideDraft((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    mediaId: asset.id,
+                    imageUrl: asset.url,
+                    altText: asset.altText || prev.altText || prev.title,
+                    framing: normalizeMediaFraming(asset.framing),
+                  }
+                : null
+            );
+            return;
+          }
           setSlidesDraft((prev) =>
             prev.map((s) =>
               s.id === pickerSlideId
@@ -961,14 +1308,75 @@ export function AdminHeroCarouselEditor({ onNotify }: PanelProps) {
 }
 
 export function AdminAboutSocialEditor({ onNotify }: PanelProps) {
-  const { settings, saveSiteSettings, deleteMediaAssetIfUnused } = useCms();
+  const { settings, saveSiteSettings, uploadMediaFiles, deleteMediaAssetIfUnused } = useCms();
   const [draft, setDraft] = useState<SiteSettings>(settings);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingAbout, setUploadingAbout] = useState(false);
+  const aboutUploadRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  const handleDirectAboutUpload = async (files: FileList | null) => {
+    if (!files || !files[0]) return;
+    setUploadingAbout(true);
+    try {
+      const created = await uploadMediaFiles([files[0]], 'About & Studio');
+      const asset = created[0];
+      if (!asset) return;
+      const prev = {
+        mediaId: draft.aboutImageMediaId,
+        url: draft.aboutImageUrl,
+        storagePath: draft.aboutImageStoragePath,
+      };
+      const next: SiteSettings = {
+        ...draft,
+        aboutImageMediaId: asset.id,
+        aboutImageUrl: asset.url,
+        aboutImageStoragePath: asset.storagePath || '',
+        aboutImageAlt: asset.altText || draft.aboutImageAlt,
+        aboutImageFraming: normalizeMediaFraming(asset.framing),
+      };
+      await saveSiteSettings(next);
+      setDraft(next);
+      if (prev.mediaId !== asset.id && (prev.mediaId || prev.url || prev.storagePath)) {
+        await deleteMediaAssetIfUnused(prev, next);
+      }
+      onNotify('success', 'About section photograph uploaded and published.');
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to upload About image: ${detail}` : 'Failed to upload About image.');
+    } finally {
+      setUploadingAbout(false);
+      if (aboutUploadRef.current) aboutUploadRef.current.value = '';
+    }
+  };
+
+  const handleRemoveAboutImage = async () => {
+    const prev = {
+      mediaId: draft.aboutImageMediaId,
+      url: draft.aboutImageUrl,
+      storagePath: draft.aboutImageStoragePath,
+    };
+    const next: SiteSettings = {
+      ...draft,
+      aboutImageMediaId: '',
+      aboutImageUrl: '',
+      aboutImageStoragePath: '',
+      aboutImageFraming: undefined,
+    };
+    try {
+      await saveSiteSettings(next);
+      setDraft(next);
+      await deleteMediaAssetIfUnused(prev, next);
+      onNotify('success', 'About section photograph removed.');
+    } catch (err) {
+      const detail = extractErrorMessage(err);
+      onNotify('error', detail ? `Failed to remove About image: ${detail}` : 'Failed to remove About image.');
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -1036,27 +1444,58 @@ export function AdminAboutSocialEditor({ onNotify }: PanelProps) {
 
         <div className="lg:col-span-5 space-y-3">
           <label className="block text-xs font-medium text-[var(--studio-ink-secondary)]">About Studio Photograph</label>
+          <input
+            ref={aboutUploadRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+            className="hidden"
+            onChange={(e) => void handleDirectAboutUpload(e.target.files)}
+          />
           <div
             className={`${getAspectClassForOrientation(
               draft.aboutImageFraming?.orientation,
               'aspect-[4/3]'
-            )} bg-[#141413] border border-[var(--studio-border)] overflow-hidden`}
+            )} bg-[#141413] border border-[var(--studio-border)] overflow-hidden flex items-center justify-center`}
           >
-            <MediaFrame
-              src={draft.aboutImageUrl}
-              alt={draft.aboutImageAlt}
-              framing={draft.aboutImageFraming}
-              className="w-full h-full"
-              imgClassName="w-full h-full object-cover"
-            />
+            {draft.aboutImageUrl ? (
+              <MediaFrame
+                src={draft.aboutImageUrl}
+                alt={draft.aboutImageAlt}
+                framing={draft.aboutImageFraming}
+                className="w-full h-full"
+                imgClassName="w-full h-full object-cover"
+              />
+            ) : (
+              <p className="text-xs text-[#D6D3D1] px-4 text-center">No About studio photograph set.</p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => setPickerOpen(true)}
-            className="w-full py-2 border border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <ImageIcon className="w-3.5 h-3.5" /> Choose About Image
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={uploadingAbout}
+              onClick={() => aboutUploadRef.current?.click()}
+              className="flex-1 py-2 px-3 bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{uploadingAbout ? 'Uploading...' : draft.aboutImageUrl ? 'Replace Photo' : 'Upload Photo'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="flex-1 py-2 px-3 border border-[var(--studio-border-strong)] hover:border-[var(--studio-bronze)] text-xs font-medium text-[var(--studio-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5" /> Library
+            </button>
+            {draft.aboutImageUrl && (
+              <button
+                type="button"
+                onClick={() => void handleRemoveAboutImage()}
+                className="py-2 px-3 border border-[var(--studio-error-border)] text-[var(--studio-error-text)] hover:bg-[var(--studio-error-bg)] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Remove
+              </button>
+            )}
+          </div>
           {draft.aboutImageUrl && (
             <MediaFramingControls
               imageUrl={draft.aboutImageUrl}
