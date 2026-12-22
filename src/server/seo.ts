@@ -259,21 +259,25 @@ async function fetchPublicCmsFromFirestore(): Promise<PublicCmsCacheData> {
     if (rawServices) {
       if (rawServices.length > 0) {
         const published = rawServices.filter((s) => s.published !== false);
-        const existingIds = new Set(rawServices.map((s) => s.id));
-        const existingSlugs = new Set(rawServices.map((s) => s.slug));
+        if (!isSeeded) {
+          const existingIds = new Set(rawServices.map((s) => s.id));
+          const existingSlugs = new Set(rawServices.map((s) => s.slug));
 
-        const missingBuiltIn = DEFAULT_SERVICES.filter(
-          (def) =>
-            (def.id === 'svc_livestreaming' ||
-              def.id === 'svc_promotional_materials' ||
-              def.id === 'svc_ai_content') &&
-            !existingIds.has(def.id) &&
-            !existingSlugs.has(def.slug)
-        );
-        services =
-          missingBuiltIn.length > 0
-            ? [...published, ...missingBuiltIn].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
-            : published;
+          const missingBuiltIn = DEFAULT_SERVICES.filter(
+            (def) =>
+              (def.id === 'svc_livestreaming' ||
+                def.id === 'svc_promotional_materials' ||
+                def.id === 'svc_ai_content') &&
+              !existingIds.has(def.id) &&
+              !existingSlugs.has(def.slug)
+          );
+          services =
+            missingBuiltIn.length > 0
+              ? [...published, ...missingBuiltIn].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+              : published;
+        } else {
+          services = published;
+        }
       } else if (isSeeded) {
         services = [];
       }

@@ -2019,8 +2019,13 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
               (sp && asset.storagePath && sp === asset.storagePath)
           );
 
+        const settingsUpdates: Record<string, unknown> = {};
         const settingsPatch: Partial<SiteSettings> = {};
         if (matches(settings.logoMediaId, settings.logoUrl, settings.logoStoragePath)) {
+          settingsUpdates.logoMediaId = '';
+          settingsUpdates.logoUrl = '';
+          settingsUpdates.logoStoragePath = '';
+          settingsUpdates.logoFraming = deleteField();
           settingsPatch.logoMediaId = '';
           settingsPatch.logoUrl = '';
           settingsPatch.logoStoragePath = '';
@@ -2028,12 +2033,19 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           detachedCount += 1;
         }
         if (matches(settings.faviconMediaId, settings.faviconUrl, settings.faviconStoragePath)) {
+          settingsUpdates.faviconMediaId = '';
+          settingsUpdates.faviconUrl = '';
+          settingsUpdates.faviconStoragePath = '';
           settingsPatch.faviconMediaId = '';
           settingsPatch.faviconUrl = '';
           settingsPatch.faviconStoragePath = '';
           detachedCount += 1;
         }
         if (matches(settings.aboutImageMediaId, settings.aboutImageUrl, settings.aboutImageStoragePath)) {
+          settingsUpdates.aboutImageMediaId = '';
+          settingsUpdates.aboutImageUrl = '';
+          settingsUpdates.aboutImageStoragePath = '';
+          settingsUpdates.aboutImageFraming = deleteField();
           settingsPatch.aboutImageMediaId = '';
           settingsPatch.aboutImageUrl = '';
           settingsPatch.aboutImageStoragePath = '';
@@ -2041,19 +2053,24 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           detachedCount += 1;
         }
         if (matches(settings.ogImageMediaId, settings.ogImageUrl, settings.ogImageStoragePath)) {
+          settingsUpdates.ogImageMediaId = '';
+          settingsUpdates.ogImageUrl = '';
+          settingsUpdates.ogImageStoragePath = '';
           settingsPatch.ogImageMediaId = '';
           settingsPatch.ogImageUrl = '';
           settingsPatch.ogImageStoragePath = '';
           detachedCount += 1;
         }
-        if (Object.keys(settingsPatch).length > 0) {
-          const nextSettings = { ...settings, ...settingsPatch };
-          const sanitized = sanitizeSiteSettingsPayload(nextSettings);
-          batch.set(doc(db, 'site_settings', 'main'), {
-            ...sanitized,
+        if (Object.keys(settingsUpdates).length > 0) {
+          batch.update(doc(db, 'site_settings', 'main'), {
+            ...settingsUpdates,
             updatedAt: serverTimestamp(),
           });
-          writeCachedSettingsSnapshot({ ...DEFAULT_SITE_SETTINGS, ...nextSettings });
+          setSettings((prev) => {
+            const nextSettings = { ...prev, ...settingsPatch };
+            writeCachedSettingsSnapshot({ ...DEFAULT_SITE_SETTINGS, ...nextSettings });
+            return nextSettings;
+          });
           hasWrites = true;
         }
 
