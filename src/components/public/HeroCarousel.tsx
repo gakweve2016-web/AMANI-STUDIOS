@@ -38,7 +38,7 @@ export function HeroCarousel() {
     const nextIdx = (safeIndex + 1) % slideCount;
     const timer = window.setTimeout(() => {
       ensureSlideMounted(nextIdx);
-    }, 1200);
+    }, 4000);
     return () => window.clearTimeout(timer);
   }, [safeIndex, slideCount, ensureSlideMounted]);
 

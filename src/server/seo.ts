@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { getPreferredPreloadUrl } from '../lib/imageOptimization';
+import { getOptimizedImageSources, getPreferredPreloadUrl } from '../lib/imageOptimization';
 import { APP_ROUTES, getServiceDetailPath } from '../lib/routes';
 import {
   DEFAULT_GALLERY,
@@ -764,9 +764,14 @@ export function buildSeoHtmlInjection(
       .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
     const firstHeroUrl = activeSlides[0]?.imageUrl;
     if (isSafeSeoAssetUrl(firstHeroUrl)) {
-      const preferredHero = getPreferredPreloadUrl(firstHeroUrl, 'hero');
+      const heroSources = getOptimizedImageSources(firstHeroUrl, 'hero');
+      const preferredHero = heroSources.webpSrc || heroSources.fallbackSrc;
+      const srcSetAttr =
+        heroSources.isBundledStatic && heroSources.webpSrcSet
+          ? ` imagesrcset="${escapeAttr(heroSources.webpSrcSet)}" imagesizes="100vw"`
+          : '';
       preloadLines.push(
-        `<link rel="preload" as="image" href="${escapeAttr(preferredHero)}" fetchpriority="high" />`
+        `<link rel="preload" as="image" href="${escapeAttr(preferredHero)}"${srcSetAttr} fetchpriority="high" />`
       );
     }
   }

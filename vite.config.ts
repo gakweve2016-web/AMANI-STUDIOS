@@ -81,6 +81,28 @@ export default defineConfig(() => {
             }
 
             try {
+              const indexHtmlPath = path.join(distDir, 'index.html');
+              if (fs.existsSync(indexHtmlPath)) {
+                let html = fs.readFileSync(indexHtmlPath, 'utf-8');
+                html = html.replace(
+                  /<link\s+rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*\/?>/gi,
+                  (fullMatch, cssHref: string) => {
+                    const cssPath = path.join(distDir, cssHref.replace(/^\/+/, ''));
+                    if (!fs.existsSync(cssPath)) return fullMatch;
+                    const cssRaw = fs.readFileSync(cssPath, 'utf-8');
+                    // Inline only reasonably sized stylesheets without relative url() paths
+                    if (cssRaw.length > 150_000 || /url\(/i.test(cssRaw)) return fullMatch;
+                    const safeCss = cssRaw.replace(/<\/style/gi, '<\\/style');
+                    return `<style data-inlined-css="${cssHref}">${safeCss}</style>`;
+                  }
+                );
+                fs.writeFileSync(indexHtmlPath, html, 'utf-8');
+              }
+            } catch {
+              // Keep external stylesheet link if inlining fails
+            }
+
+            try {
               writeCompressedSidecars(
                 path.join(distDir, 'assets'),
                 new Set(['.js', '.css', '.json'])

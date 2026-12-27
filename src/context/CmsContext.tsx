@@ -692,28 +692,55 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    let cleanupInteraction: (() => void) | null = null;
     const isAdminRoute =
       typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
     if (isAdminRoute || authActivationSeq > 0 || !initialBootstrap) {
       void startRealtimeSync();
     } else {
-      const scheduleIdle = () => {
-        if (disposed) return;
+      let triggered = false;
+      const triggerSync = () => {
+        if (triggered || disposed) return;
+        triggered = true;
+        if (cleanupInteraction) {
+          cleanupInteraction();
+          cleanupInteraction = null;
+        }
+        if (delayHandle !== null) {
+          globalThis.clearTimeout(delayHandle);
+          delayHandle = null;
+        }
         if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
           idleHandle = (
             window as Window & {
               requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
             }
-          ).requestIdleCallback(() => void startRealtimeSync(), { timeout: 2500 });
+          ).requestIdleCallback(() => void startRealtimeSync(), { timeout: 2000 });
         } else {
           void startRealtimeSync();
         }
       };
-      delayHandle = globalThis.setTimeout(scheduleIdle, 2500) as unknown as number;
+
+      const interactionEvents: Array<keyof WindowEventMap> = [
+        'pointerdown',
+        'keydown',
+        'touchstart',
+        'scroll',
+      ];
+      if (typeof window !== 'undefined') {
+        interactionEvents.forEach((evt) =>
+          window.addEventListener(evt, triggerSync, { passive: true, once: true })
+        );
+        cleanupInteraction = () => {
+          interactionEvents.forEach((evt) => window.removeEventListener(evt, triggerSync));
+        };
+      }
+      delayHandle = globalThis.setTimeout(triggerSync, 6000) as unknown as number;
     }
 
     return () => {
       disposed = true;
+      if (cleanupInteraction) cleanupInteraction();
       if (
         idleHandle !== null &&
         typeof window !== 'undefined' &&

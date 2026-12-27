@@ -1064,7 +1064,7 @@ test('Performance optimization: WebP srcset variants, gallery thumbnails, SSR lo
   );
   assert.ok(
     ssrWithLogo.html.includes(
-      '<link rel="preload" as="image" href="/src/assets/images/hero_photography_studio_1795005474325.webp" fetchpriority="high" />'
+      '<link rel="preload" as="image" href="/src/assets/images/hero_photography_studio_1795005474325.webp" imagesrcset="/src/assets/images/hero_photography_studio_1795005474325-w640.webp 640w, /src/assets/images/hero_photography_studio_1795005474325.webp 1600w" imagesizes="100vw" fetchpriority="high" />'
     )
   );
   assert.ok(ssrWithLogo.html.includes('window.__AMANI_BOOTSTRAP__='));
